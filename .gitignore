@@ -1,0 +1,5 @@
+/rust_core/target/
+/dist/
+__pycache__/
+*.pyc
+/blender_addon/sketch_core.pyd
