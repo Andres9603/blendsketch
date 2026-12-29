@@ -1,14 +1,28 @@
 # BlendSketch — Plan de Continuación (`next_steps.md`)
 
-> **Estado al 2026-12-28:** `v1.9.0` empaquetada ([sketch_mode_core-1.9.0.zip](../dist/sketch_mode_core-1.9.0.zip)).
-> Pasaron las 62 pruebas de Rust y las diez suites de Blender 5.2 en segundo plano. Se validaron el manifiesto, el ZIP y las pruebas automáticas del Viewport.
+> **Última entrega probada:** v1.9.1. Este cambio documental se hizo sobre la base v1.9.0 de GitHub.
 > Leer antes: [agents.md](agents.md), [progress.md](progress.md), [render_engine_spec.md](render_engine_spec.md).
 
 ---
 
 ## Estado de la fase I
 
-La v1.9.0 cierra I5 y cubre los cuatro Push/Pull y Offset de I6. El siguiente bloque recomendado es F9 para Mover, Rotar, Escalar y copias en serie. Conservar los datos de entrada, recalcular desde la geometría previa y comprobar que varios ajustes no acumulan transformaciones. Después revisar curvas y biseles.
+I6b está terminado en la v1.9.1. El siguiente desarrollo es **I6c, reajuste de curvas y biseles con F9**.
+
+### Base de trabajo
+
+1. Comprueba la versión en `blender_addon/blender_manifest.toml` y la presencia de `blender_addon/transform_history.py` y `tests/test_blender_v191.py`. Si I6b ya está integrado, sigue con I6c.
+2. Si la copia sigue en v1.9.0, recupera **BlendSketch-1.9.1-proyecto.zip** del espacio Blend Sketch Render. SHA-256 del proyecto completo: `ca02c96eb1d5198bdb4e50d875bbd8fa8e9fac98126406bd8d2241f3b1bde33c`. El ZIP instalable por sí solo no incluye todo el proyecto.
+3. Compara con el commit `39f0849`. Integra el manifiesto, los operadores de transformación y escala, el historial de transformaciones, README y las pruebas. Conserva estas instrucciones y cualquier cambio posterior. Respeta `.gitignore` para excluir paquetes, binarios y cachés.
+4. En Windows con Blender 5.2 ejecuta `.\build.ps1 -Viewport`. La referencia de I6b son 62 pruebas Rust, once suites Blender y el Viewport. Si falta el entorno, registra la validación pendiente.
+
+### I6c — Orden de implementación y pruebas
+
+1. **Círculo y polígono.** Empieza por `SKETCH_OT_draw_circle` en `blender_addon/operators/curves.py`. Conserva centro, plano, orientación y tipo. Expón radio y segmentos en F9. Prueba 1 → 2 → 3 m y 12 → 24 → 16 segmentos. Debe quedar una sola figura de 3 m y 16 segmentos, con el tipo de arista original.
+2. **Arcos.** Revisa los operadores de dos puntos, centro y tres puntos. Conserva el sentido y los anclajes de cada modalidad. En un arco con extremos fijos rechaza un radio menor que la mitad de la cuerda. Comprueba que invertir la orientación del plano preserve el arco elegido.
+3. **Bisel y redondeo.** Revisa `SKETCH_OT_bevel_edges` en `blender_addon/entity_info.py`. Ya tiene propiedades y `execute`. Comprueba primero qué funciona en F9. Recupera las aristas originales al variar ancho, radio o segmentos. Prueba el paso de chaflán a redondeo y un radio excesivo sin dejar geometría parcial.
+
+**Criterios de cierre.** Comparar cada reajuste con una ejecución directa del valor final. Probar instancias vinculadas, grupo equivocado, datos obsoletos, cancelación y un único Ctrl+Z seguido de Ctrl+Shift+Z. Añadir una suite de regresión y una prueba de Viewport con el ZIP instalado. Actualizar el registro y marcar I6c al validar los resultados.
 
 ## 1. Dónde quedamos
 
@@ -24,6 +38,7 @@ La v1.9.0 cierra I5 y cubre los cuatro Push/Pull y Offset de I6. El siguiente bl
 | `v1.8.1` | Operadores modulares, verificación local, caché de volumen y contrato SKM8 | Rust, ocho suites y Viewport con el ZIP instalado |
 | v1.8.2 | Agrupación mixta, cursor, Mirror y menú radial de Push/Pull | Rust, nueve suites y Viewport |
 | v1.9.0 | Historial CAD y F9 en Push/Pull y Offset | 62 pruebas Rust, diez suites Blender 5.2 y Viewport con el ZIP instalado |
+| v1.9.1 | F9 en transformaciones, jaula y series | 62 pruebas Rust, once suites Blender 5.2 y Viewport. Suite v191 en 4.4.3 |
 
 ## 2. Riesgos pendientes
 
@@ -73,7 +88,7 @@ La edición de longitud, radio y segmentos requiere geometría libre, sin huecos
 - [x] I4. Menú radial Alt+P de los cuatro Push/Pull.
 - [x] I5. Historial de selección y restauración de contexto con Undo/Redo.
 - [x] I6a. Ajustar última operación en Push/Pull clásico, Normales, Individual, Vectorial y Offset. Recuperar la selección o la cara pulsada sin acumular cambios.
-- [ ] I6b. Ampliar F9 a transformaciones, copias y series. Comprobar el pivote, el eje, los subgrupos y las instancias.
+- [x] I6b (v1.9.1). Ampliar F9 a transformaciones, copias y series. Comprobar el pivote, el eje, los subgrupos y las instancias.
 - [ ] I6c. Revisar F9 en curvas y biseles, con radio, segmentos y validación del resultado.
 - [ ] Fase R aparte. Aristas nativas y Loop Cut en RenderEngine propio, diagnosticar sin modificarlo en esta fase.
 
@@ -120,4 +135,4 @@ En Blender 5.2 se verificaron visualmente el panel Atajos, la barra T en dos col
 
 ## 6. Continuación
 
-Leer agents.md, progress.md y render_engine_spec.md. Revisar el estado de la sección 2, completar la QA de la sección 5 y cubrir cada fallo reproducible con una prueba. Ejecutar `.\build.ps1 -Viewport` para repetir las pruebas de Rust, las diez suites de Blender y la prueba de interfaz con el ZIP instalado. Consultar [skm8.md](skm8.md) antes de cambiar la persistencia.
+Retomar desde [Base de trabajo](#base-de-trabajo). Mantener la QA manual de la sección 5 y cubrir cada fallo reproducible con una prueba. Consultar [skm8.md](skm8.md) antes de cambiar la persistencia.
