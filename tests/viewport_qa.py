@@ -251,6 +251,11 @@ def run():
     half = flip._compute_flip_half_extents(lo, hi)
     offsets = [0.,0.,0.]
     rv = area.spaces.active.region_3d
+    # Keep the handle away from navigation widgets even on a short viewport.
+    rv.view_location = frame @ center
+    rv.view_distance = 7.
+    area.tag_redraw()
+    yield
     project = lambda p: view3d_utils.location_3d_to_region_2d(region, rv, frame @ p)
     c2 = project(center)
     chosen = None
@@ -264,7 +269,8 @@ def run():
             others = [j for j in range(3) if j != ax]
             q[others[0]] += u*half[others[0]]
             q[others[1]] += v*half[others[1]]
-            start = project(q)
+            # Use the actual event pixel when two projected planes overlap.
+            start = Vector(tuple(round(c) for c in project(q)))
             end = start + d
             if all(30 < pt.x < region.width-30 and 30 < pt.y < region.height-30 for pt in (start,end)):
                 if flip._pick_flip_plane_in_frame(ctx, start.x, start.y, frame, center, half, offsets) == ax:
@@ -289,7 +295,7 @@ def run():
     assert overlay.OVERLAY_STATE.modal_active
     gesture("MOUSEMOVE","NOTHING",end)
     yield
-    assert abs(flip._FLIP_TOOL_STATE["custom_offsets"][ax]) > 1e-4
+    assert abs(flip._FLIP_TOOL_STATE["custom_offsets"][ax]) > 1e-4, (ax, start, end, flip._FLIP_TOOL_STATE)
     gesture("LEFTMOUSE","RELEASE",end)
     yield
     assert not overlay.OVERLAY_STATE.modal_active
@@ -536,6 +542,48 @@ def run():
     yield
     assert len(bpy.data.objects["RedoViewport"].children) == 1
     print("F9 LINKED CHILD ARRAY + UNDO OK", flush=True)
+
+
+    # I6c. Create a circle with the toolbar, adjust twice, then undo and redo once.
+    h.exit_all_sketch_contexts(ctx)
+    for item in list(ctx.view_layer.objects):
+        if h.is_sketch_group(item):
+            item.hide_set(True)
+    group = h.create_sketch_group_object(ctx, "CurveViewport", kernel.create_context())
+    h.enter_sketch_context(ctx, group)
+    ctx.scene.sketch_snaps.circle_segments = 12
+    bpy.ops.ed.undo_push(message="Grupo de curvas")
+    event("MOUSEMOVE", "NOTHING")
+    yield
+    key("C")
+    yield
+    assert h.get_current_view3d_tool_id(ctx) == "sketch_mode.circle_tool"
+    key("LEFTMOUSE")
+    yield
+    assert overlay.OVERLAY_STATE.modal_active
+    key("ONE")
+    key("RET")
+    yield
+    assert not overlay.OVERLAY_STATE.modal_active
+    assert len(group.data.vertices) == 12
+    key("F9")
+    yield
+    key("ESC")
+    yield
+    for radius, segments in ((2.,24),(3.,16)):
+        adjust("draw_circle", radius=radius, segments=segments)
+        yield
+        group = bpy.data.objects["CurveViewport"]
+        assert len(group.data.vertices) == segments
+        lo, hi = kernel.graph_bounds(h.ensure_sketch_context(group))
+        assert abs(hi[0]-lo[0]-2*radius)<1e-4, (lo,hi)
+    key("Z", ctrl=True)
+    yield
+    assert not bpy.data.objects["CurveViewport"].data.vertices
+    key("Z", ctrl=True, shift=True)
+    yield
+    assert len(bpy.data.objects["CurveViewport"].data.vertices)==16
+    print("F9 CIRCLE 1/2/3 m + 12/24/16 + UNDO/REDO OK", flush=True)
 
 
 steps = run()

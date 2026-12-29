@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "sketch_mode_core"
-version = "1.9.1"
+version = "1.9.2"
 name = "SketchMode CAD Engine"
 tagline = "Modelado topológico estilo SketchUp acelerado con Rust"
 maintainer = "Andres"

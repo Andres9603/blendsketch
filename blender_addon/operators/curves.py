@@ -4,14 +4,13 @@ import bpy
 from bpy_extras import view3d_utils
 from mathutils import Vector
 
+from ..curve_history import apply_curve, commit_curve, replay
 from ..hierarchy import (
     KERNEL,
     ensure_sketch_context,
-    get_effective_world_matrix,
     get_or_create_sketch_object,
     get_working_axes_world,
     peek_sketch_object,
-    sync_rust_to_blender_mesh,
 )
 from ..viewport_overlay import (
     AXIS_COLORS,
@@ -45,6 +44,13 @@ class SKETCH_OT_draw_arc(bpy.types.Operator):
     bl_idname = "sketch_mode.draw_arc"
     bl_label = "Sketch 2-Point Arc"
     bl_options = {'REGISTER', 'UNDO'}
+
+    operation_source: bpy.props.StringProperty(options={'HIDDEN', 'SKIP_SAVE'})
+    radius: bpy.props.FloatProperty(name="Radio", unit='LENGTH', precision=6, options={'SKIP_SAVE'})
+    segments: bpy.props.IntProperty(name="Segmentos", default=12, min=3, max=128, options={'SKIP_SAVE'})
+
+    def execute(self, context):
+        return replay(self, context, apply_curve)
 
     def _refresh_step1_chord(self, context, mx: float, my: float):
         eff_ax = self.chord_locked_axis if self.chord_locked_axis != 0 else self.shift_locked_axis
@@ -89,6 +95,7 @@ class SKETCH_OT_draw_arc(bpy.types.Operator):
             return
 
         arc_raw, is_semi, radius, center_opt = res
+        self.arc_radius, self.arc_center_raw = radius, center_opt
         self.arc_world_pts = [Vector(p) for p in arc_raw]
         self.arc_center_world = Vector(center_opt) if center_opt is not None else None
         mid = (self.p1 + self.p2) * 0.5
@@ -118,19 +125,23 @@ class SKETCH_OT_draw_arc(bpy.types.Operator):
                 f"Segs: {segs}{semi_txt} | [X/Y/Z]: Plano | [Ej: 0.8 o 24s + Enter]"
             )
 
-    def _commit_arc(self) -> bool:
+    def _commit_arc(self, context) -> bool:
         if len(self.arc_world_pts) < 2:
             return False
-        self.ctx_id = ensure_sketch_context(self.obj)
-        inv = get_effective_world_matrix(self.obj).inverted_safe()
-        pts_local = [[float((inv @ p).x), float((inv @ p).y), float((inv @ p).z)] for p in self.arc_world_pts]
-        center_loc = None
-        if getattr(self, "arc_center_world", None) is not None:
-            cl = inv @ self.arc_center_world
-            center_loc = [float(cl.x), float(cl.y), float(cl.z)]
-        KERNEL.add_curve_polyline(self.ctx_id, pts_local, False, center_loc, True)
-        sync_rust_to_blender_mesh(self.obj, self.ctx_id)
-        return True
+        if self.arc_center_world is None:
+            return commit_curve(self, context, kind="line", start=list(self.p1), end=list(self.p2))
+        self.radius = self.arc_radius
+        self.segments = len(self.arc_world_pts) - 1
+        return commit_curve(self, context, kind="chord", start=list(self.p1), end=list(self.p2),
+                            via=list(self.arc_world_pts[len(self.arc_world_pts)//2]),
+                            center=self.arc_center_raw)
+
+    def draw(self, context):
+        if self.radius > 0.:
+            self.layout.prop(self, "radius")
+            self.layout.prop(self, "segments")
+        else:
+            self.layout.label(text="Cuerda recta")
 
     def invoke(self, context, event):
         if context.area is None or context.area.type != 'VIEW_3D':
@@ -266,9 +277,10 @@ class SKETCH_OT_draw_arc(bpy.types.Operator):
                         segs,
                     )
                     if res is not None:
+                        self.arc_radius, self.arc_center_raw = res[2], res[3]
                         self.arc_world_pts = [Vector(p) for p in res[0]]
                         self.arc_center_world = Vector(res[3]) if res[3] is not None else None
-                        if self._commit_arc():
+                        if self._commit_arc(context):
                             self._cleanup(context)
                             return {'FINISHED'}
             return {'RUNNING_MODAL'}
@@ -289,7 +301,7 @@ class SKETCH_OT_draw_arc(bpy.types.Operator):
                     self._enter_step2(context)
             else:
                 self._refresh_step2_bulge(context, *self.last_mouse)
-                if self._commit_arc():
+                if self._commit_arc(context):
                     self._cleanup(context)
                     return {'FINISHED'}
             return {'RUNNING_MODAL'}
@@ -329,6 +341,13 @@ class SKETCH_OT_draw_circle(bpy.types.Operator):
     bl_idname = "sketch_mode.draw_circle"
     bl_label = "Sketch Circle / Polygon"
     bl_options = {'REGISTER', 'UNDO'}
+
+    operation_source: bpy.props.StringProperty(options={'HIDDEN', 'SKIP_SAVE'})
+    radius: bpy.props.FloatProperty(name="Radio", unit='LENGTH', precision=6, options={'SKIP_SAVE'})
+    segments: bpy.props.IntProperty(name="Segmentos", default=12, min=3, max=256, options={'SKIP_SAVE'})
+
+    def execute(self, context):
+        return replay(self, context, apply_curve)
 
     def _set_principal_plane(self, code: int):
         _ow, xw, yw, zw, _ = get_working_axes_world(bpy.context, getattr(self, "obj", None))
@@ -395,41 +414,18 @@ class SKETCH_OT_draw_circle(bpy.types.Operator):
                 f"[X/Y/Z]: Plano | [P]: Círculo/Polígono | [Ej: 1.5 o 24s o 6p + Enter]"
             )
 
-    def _commit_circle(self, exact_radius: float | None = None) -> bool:
-        if exact_radius is not None:
-            if exact_radius <= 1e-6:
-                return False
-            rel = self.last_target_pt - self.center_pt
-            in_plane = rel - self.plane_normal * rel.dot(self.plane_normal)
-            if in_plane.length <= 1e-6:
-                ref = Vector((1.0, 0.0, 0.0)) if abs(self.plane_normal.x) < 0.9 else Vector((0.0, 1.0, 0.0))
-                in_plane = self.plane_normal.cross(ref)
-            r_pt = self.center_pt + in_plane.normalized() * exact_radius
-            res = KERNEL.preview_circle(
-                [float(self.center_pt.x), float(self.center_pt.y), float(self.center_pt.z)],
-                [float(r_pt.x), float(r_pt.y), float(r_pt.z)],
-                [float(self.plane_normal.x), float(self.plane_normal.y), float(self.plane_normal.z)],
-                int(self.segments),
-            )
-            if res is None:
-                return False
-            self.circle_world_pts = [Vector(p) for p in res[0]]
-
-        if len(self.circle_world_pts) < 3:
+    def _commit_circle(self, context, exact_radius=None) -> bool:
+        if exact_radius is None and len(self.circle_world_pts) < 3:
             return False
-        self.ctx_id = ensure_sketch_context(self.obj)
-        inv = get_effective_world_matrix(self.obj).inverted_safe()
-        pts_loc = [[float((inv @ p).x), float((inv @ p).y), float((inv @ p).z)] for p in self.circle_world_pts]
-        c_loc = inv @ self.center_pt
-        KERNEL.add_curve_polyline(
-            self.ctx_id,
-            pts_loc,
-            True,
-            [float(c_loc.x), float(c_loc.y), float(c_loc.z)],
-            not self.polygon_mode,
-        )
-        sync_rust_to_blender_mesh(self.obj, self.ctx_id)
-        return True
+        self.radius = self.current_radius if exact_radius is None else exact_radius
+        rel = self.last_target_pt - self.center_pt
+        direction = rel - self.plane_normal * rel.dot(self.plane_normal)
+        if direction.length <= 1e-6:
+            ref = Vector((1, 0, 0)) if abs(self.plane_normal.x) < .9 else Vector((0, 1, 0))
+            direction = self.plane_normal.cross(ref)
+        return commit_curve(self, context, kind="circle", center=list(self.center_pt),
+                            normal=list(self.plane_normal), direction=list(direction.normalized()),
+                            polygon=self.polygon_mode)
 
     def invoke(self, context, event):
         if context.area is None or context.area.type != 'VIEW_3D':
@@ -539,7 +535,7 @@ class SKETCH_OT_draw_circle(bpy.types.Operator):
                 r_val = parse_vcb_length_meters(buf)
                 if r_val is None:
                     return {'RUNNING_MODAL'}
-                if self._commit_circle(exact_radius=abs(r_val)):
+                if self._commit_circle(context, exact_radius=abs(r_val)):
                     self._cleanup(context)
                     return {'FINISHED'}
             return {'RUNNING_MODAL'}
@@ -551,7 +547,7 @@ class SKETCH_OT_draw_circle(bpy.types.Operator):
 
         if event.type == 'LEFTMOUSE' and event.value == 'RELEASE':
             drag_px = math.hypot(event.mouse_region_x - self.press_mouse[0], event.mouse_region_y - self.press_mouse[1])
-            if drag_px >= 10.0 and self._commit_circle():
+            if drag_px >= 10.0 and self._commit_circle(context):
                 self._cleanup(context)
                 return {'FINISHED'}
             return {'RUNNING_MODAL'}
@@ -559,7 +555,7 @@ class SKETCH_OT_draw_circle(bpy.types.Operator):
         if event.type == 'LEFTMOUSE' and event.value == 'PRESS':
             self.last_mouse = (float(event.mouse_region_x), float(event.mouse_region_y))
             self._refresh(context, *self.last_mouse)
-            if self._commit_circle():
+            if self._commit_circle(context):
                 self._cleanup(context)
                 return {'FINISHED'}
             return {'RUNNING_MODAL'}
@@ -588,6 +584,14 @@ class SKETCH_OT_draw_arc_center(bpy.types.Operator):
     bl_label = "Arco por Centro / Sector (Pie)"
     bl_options = {'REGISTER', 'UNDO'}
 
+    operation_source: bpy.props.StringProperty(options={'HIDDEN', 'SKIP_SAVE'})
+    radius: bpy.props.FloatProperty(name="Radio", unit='LENGTH', precision=6, options={'SKIP_SAVE'})
+    segments: bpy.props.IntProperty(name="Segmentos", default=12, min=3, max=256, options={'SKIP_SAVE'})
+
+    def execute(self, context):
+        return replay(self, context, apply_curve)
+
+    sweep: bpy.props.FloatProperty(name="Barrido", subtype='ANGLE', min=-math.tau, max=math.tau, options={'SKIP_SAVE'})
     pie_close: bpy.props.BoolProperty(name="Cerrar Sector (Pie)", default=False)
 
     def _set_plane_code(self, code: int):
@@ -670,23 +674,12 @@ class SKETCH_OT_draw_arc_center(bpy.types.Operator):
     def _commit(self, context) -> bool:
         if abs(self.sweep_rad) <= 1e-4:
             return False
-        self.ctx_id = ensure_sketch_context(self.obj)
-        inv = get_effective_world_matrix(self.obj).inverted_safe()
-        c_loc = inv @ self.center_pt
-        s_loc = inv @ self.start_pt
-        n_loc = (inv.to_3x3() @ self.plane_normal).normalized()
-        segs = int(context.scene.sketch_snaps.arc_segments)
-        KERNEL.add_center_arc(
-            self.ctx_id,
-            [float(c_loc.x), float(c_loc.y), float(c_loc.z)],
-            [float(s_loc.x), float(s_loc.y), float(s_loc.z)],
-            [float(n_loc.x), float(n_loc.y), float(n_loc.z)],
-            float(self.sweep_rad),
-            segs,
-            bool(self.pie_close),
-        )
-        sync_rust_to_blender_mesh(self.obj, self.ctx_id)
-        return True
+        delta = self.start_pt - self.center_pt
+        self.radius = delta.length
+        self.sweep = self.sweep_rad
+        self.segments = int(context.scene.sketch_snaps.arc_segments)
+        return commit_curve(self, context, kind="center", center=list(self.center_pt),
+                            direction=list(delta.normalized()), normal=list(self.plane_normal))
 
     def invoke(self, context, event):
         if context.area is None or context.area.type != 'VIEW_3D':
@@ -822,6 +815,13 @@ class SKETCH_OT_draw_arc_3pt(bpy.types.Operator):
     bl_label = "Arco de 3 Puntos"
     bl_options = {'REGISTER', 'UNDO'}
 
+    operation_source: bpy.props.StringProperty(options={'HIDDEN', 'SKIP_SAVE'})
+    radius: bpy.props.FloatProperty(name="Radio", unit='LENGTH', precision=6, options={'SKIP_SAVE'})
+    segments: bpy.props.IntProperty(name="Segmentos", default=12, min=3, max=256, options={'SKIP_SAVE'})
+
+    def execute(self, context):
+        return replay(self, context, apply_curve)
+
     def _refresh(self, context, mx: float, my: float):
         segs = int(context.scene.sketch_snaps.arc_segments)
         snap = solve_viewport_snap(
@@ -908,24 +908,16 @@ class SKETCH_OT_draw_arc_3pt(bpy.types.Operator):
                     self.step = 2
                     self._refresh(context, *self.last_mouse)
             else:
-                inv = get_effective_world_matrix(self.obj).inverted_safe()
-                a = inv @ self.p1
-                b = inv @ self.p2
-                c = inv @ self.p3
-                segs = int(context.scene.sketch_snaps.arc_segments)
-                try:
-                    KERNEL.add_three_point_arc(
-                        self.ctx_id,
-                        [float(a.x), float(a.y), float(a.z)],
-                        [float(b.x), float(b.y), float(b.z)],
-                        [float(c.x), float(c.y), float(c.z)],
-                        segs,
-                    )
-                    sync_rust_to_blender_mesh(self.obj, self.ctx_id)
+                self.segments = int(context.scene.sketch_snaps.arc_segments)
+                result = KERNEL.preview_three_point_arc(list(self.p1), list(self.p2), list(self.p3), self.segments)
+                if result is None:
+                    self.report({'WARNING'}, "Los tres puntos no definen un arco")
+                    return {'RUNNING_MODAL'}
+                self.radius = result[2]
+                if commit_curve(self, context, kind="chord", start=list(self.p1), end=list(self.p3),
+                                via=list(self.p2), center=result[1]):
                     self._cleanup(context)
                     return {'FINISHED'}
-                except ValueError as err:
-                    self.report({'WARNING'}, str(err))
             return {'RUNNING_MODAL'}
 
         if event.type in {'RIGHTMOUSE', 'ESC'} and event.value == 'PRESS':

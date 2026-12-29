@@ -8,12 +8,10 @@
 
 ## Estado de trabajo
 
-La última versión probada es **v1.9.1**. I5, I6a e I6b están completos. Si el manifiesto aún indica v1.9.0, primero integra el código de la v1.9.1 siguiendo [la guía de continuación](next_steps.md#base-de-trabajo). No vuelvas a implementar las transformaciones. Revisa [el registro de pruebas](progress.md) antes de iniciar **I6c, F9 para curvas y biseles**.
-
-Para I6c conserva el grupo, la geometría previa y los parámetros de construcción. Reutiliza la validación de `edit_history.py` y consulta `transform_history.py` de la v1.9.1 para las comprobaciones de matriz e instancias. Mantén el formato SKM8 y deja el RenderEngine fuera de esta fase.
+La v1.9.2 incluye I5 e I6a–I6c. F9 cubre los cuatro modos de Push/Pull, Offset, transformaciones, jaula, series, círculos, polígonos, arcos y biseles. Consultar [progress.md](progress.md) y [next_steps.md](next_steps.md) para ampliar la cobertura y revisar la QA pendiente. El RenderEngine propio sigue fuera de esta fase.
 
 - Al confirmar una selección o cambiar de grupo, usar save_edit_history. Blender conserva los objetos y la malla. La escena guarda el nivel de edición y los identificadores CAD, fuera de SKM8. Evitar guardar selecciones auxiliares de herramientas como pasos independientes.
-- Para F9, conservar los datos originales con edit_history.py. Validar el grupo y el contenido del grafo antes de recalcular en Rust. Ejecutar la misma operación desde el modal y desde execute. Probar varios reajustes consecutivos con la misma revisión y datos distintos.
+- Para F9, conservar los datos originales con `edit_history.py`, `transform_history.py` o `curve_history.py`. Los objetos cerrados requieren validar el padre, la malla y la matriz del objeto. Reutilizar los métodos de confirmación del modal para cada reajuste. Validar el grupo y el contenido del grafo antes de recalcular en Rust. Ejecutar la misma operación desde el modal y desde execute. Probar varios reajustes consecutivos con la misma revisión y datos distintos.
 
 ## 1. Arquitectura Técnica
 

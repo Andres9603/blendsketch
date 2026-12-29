@@ -5,6 +5,7 @@ import bpy
 from mathutils import Vector
 
 from . import hierarchy as h
+from .curve_history import replay, source
 from .modal_tools import _mat4_to_cols_array, get_group_solid_summary, parse_vcb_length_meters, vcb_length_char_from_event
 from .viewport_overlay import OVERLAY_STATE
 
@@ -96,15 +97,20 @@ class SKETCH_OT_bevel_edges(EditOnly, bpy.types.Operator):
     size: bpy.props.FloatProperty(name="Ancho o radio (m)", default=.05, min=.000001, precision=6)
     segments: bpy.props.IntProperty(name="Segmentos", default=1, min=1, max=64)
 
+    operation_source: bpy.props.StringProperty(options={'HIDDEN', 'SKIP_SAVE'})
+
+    def draw(self, context):
+        self.layout.prop(self, "size", text="Radio (m)" if self.segments > 1 else "Ancho (m)")
+        self.layout.prop(self, "segments")
+
+    def _apply(self, obj, cid, params):
+        h.KERNEL.bevel_edges(cid, matrix(obj), self.size, self.segments, False)
+
     def execute(self, context):
-        obj, cid = target(context)
-        try:
-            h.KERNEL.bevel_edges(cid, matrix(obj), self.size, self.segments, False)
-        except ValueError as exc:
-            self.report({'WARNING'}, str(exc))
-            return {'CANCELLED'}
-        h.sync_rust_to_blender_mesh(obj, cid)
-        return {'FINISHED'}
+        if not self.operation_source:
+            obj, cid = target(context)
+            self.operation_source = source(obj, cid)
+        return replay(self, context, type(self)._apply)
 
     def _preview(self, context):
         obj, cid = target(context)
@@ -126,6 +132,7 @@ class SKETCH_OT_bevel_edges(EditOnly, bpy.types.Operator):
         if not context.area or context.area.type != 'VIEW_3D' or OVERLAY_STATE.modal_active:
             return {'CANCELLED'}
         obj, cid = target(context)
+        self.operation_source = source(obj, cid)
         self.token = (obj.as_pointer(), cid, h.KERNEL.context_revision(cid), h.KERNEL.get_selection_snapshot(cid))
         self.buf = ""
         OVERLAY_STATE.clear()

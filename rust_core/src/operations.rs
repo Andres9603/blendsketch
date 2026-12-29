@@ -2644,6 +2644,44 @@ pub fn apply_move_or_copy_selection(
     Ok(())
 }
 
+/// Rebuild an arc from its original chord and side, without preview snapping.
+/// The point on the arc selects the side. The old center distinguishes the long sweep.
+pub fn arc_with_radius(
+    start: DVec3, end: DVec3, via: DVec3, old_center: DVec3,
+    radius: f64, segments: usize,
+) -> Option<(Vec<DVec3>, DVec3)> {
+    let chord = end - start;
+    let half = chord.length() * 0.5;
+    if !radius.is_finite() || half <= EPSILON || !(3..=256).contains(&segments)
+        || radius < half * (1.0 - f32::EPSILON as f64) {
+        return None;
+    }
+    let along = chord.normalize();
+    let mid = start + chord * 0.5;
+    let offset = via - mid;
+    let side = (offset - along * offset.dot(along)).normalize_or_zero();
+    if !side.is_finite() || side.length_squared() < 0.5 {
+        return None;
+    }
+    let major = (old_center - mid).dot(side) > half * 1e-10;
+    // RNA stores floats at single precision. Keep a semicircle exact at the limit.
+    let r = if (radius - half).abs() <= half * f32::EPSILON as f64 { half } else { radius };
+    let height = ((r - half) * (r + half)).sqrt();
+    let center = mid + side * if major { height } else { -height };
+    let minor_half = (half / r).asin();
+    let span = if major { std::f64::consts::PI - minor_half } else { minor_half };
+    let mut points = Vec::with_capacity(segments + 1);
+    points.push(start);
+    for i in 1..segments {
+        let angle = span * (2.0 * i as f64 / segments as f64 - 1.0);
+        // cos(angle) - cos(span), stable even for a shallow arc.
+        let rise = 2.0 * r * ((span + angle) * 0.5).sin() * ((span - angle) * 0.5).sin();
+        points.push(mid + along * (r * angle.sin()) + side * rise);
+    }
+    points.push(end);
+    Some((points, center))
+}
+
 /// Calcula los puntos 3D de un Arco de 2 puntos + flecha (`bulge`), devolviendo `(pts, is_semicircle, radius, Option<center>)`
 pub fn compute_two_point_arc_full(
     p1: DVec3,
@@ -5563,6 +5601,30 @@ pub fn paint_faces_in_graph(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adjustable_arc_preserves_side_and_sweep() {
+        for side in [DVec3::Y, -DVec3::Y, DVec3::Z] {
+            for major in [false, true] {
+                let old = if major { side } else { -side };
+                let (pts, c) = arc_with_radius(-DVec3::X, DVec3::X, side, old, 2., 16).unwrap();
+                assert_eq!(pts.len(), 17);
+                assert_eq!(pts[0], -DVec3::X);
+                assert_eq!(pts[16], DVec3::X);
+                assert!(pts.iter().all(|p| (p.distance(c) - 2.).abs() < 1e-10));
+                assert!(pts[8].dot(side) > 0.);
+                assert_eq!(pts[8].dot(side) > 2., major);
+            }
+        }
+    }
+
+    #[test]
+    fn adjustable_arc_radius_limits() {
+        let build = |r| arc_with_radius(-DVec3::X, DVec3::X, DVec3::Y, DVec3::ZERO, r, 12);
+        assert!(build(0.999).is_none() && build(f64::NAN).is_none());
+        assert!(build(1.).unwrap().1.length() < 1e-12);
+        assert!(build(1.0001).unwrap().1.y < -0.01);
+    }
 
     fn add_rect_xy(g: &mut TopologicalGraph, x0: f64, y0: f64, x1: f64, y1: f64, z: f64) {
         add_sticky_polyline(

@@ -1,12 +1,12 @@
 # BlendSketch — Registro de Progreso y Hoja de Ruta (`progress.md`)
 
-> **Última entrega probada:** v1.9.1 (I6b). El código de GitHub al redactar esta actualización corresponde a v1.9.0, commit `39f0849`.
-> **Pruebas de la entrega:** 62/62 en Rust, once suites en segundo plano y prueba de Viewport en Blender 5.2.0 LTS. La suite v191 también pasó en Blender 4.4.3.
-> **Última actualización:** 2026-12-28
+> **Versión actual empaquetada:** `v1.9.2` ([sketch_mode_core-1.9.2.zip](../dist/sketch_mode_core-1.9.2.zip))  
+> **Estado de pruebas:** `64/64` tests unitarios en Rust (`cargo test`) + doce suites en segundo plano y prueba automática de Viewport en **Blender 5.2.0 LTS** + manifiesto oficial validado.  
+> **Última actualización:** 2026-12-29
 
 ---
 
-## 1. Historial de Lo Implementado (v0.1.0 → v1.9.1)
+## 1. Historial de Lo Implementado (v0.1.0 → v1.9.2)
 
 ### ✅ Fases Base (`v0.1.0` – `v0.6.x`) — Motor CAD, Topología y Grupos
 - [x] **Núcleo Rust `f64` + PyO3 (`abi3-py311`)** con persistencia binaria en `.blend`, soporte `Undo/Redo` y sincronización rápida `foreach_set`.
@@ -156,13 +156,22 @@
 - [x] La suite específica de la v1.9.0 también pasó en Blender 4.4.3 en segundo plano. No se encontró el ejecutable 4.2.
 - Se mantienen SKM5–SKM8 y el contrato del RenderEngine. El código de Rust permanece igual.
 
-### v1.9.1 — I6b completado en el paquete de trabajo
+### v1.9.1 — I6b, transformaciones y copias con F9
 
-- F9 permite ajustar desplazamiento, ángulo, eje, pivote y escala. La jaula conserva el tirador y permite alternar entre pivote opuesto y central.
-- Se puede cambiar el número de copias y alternar entre multiplicar y dividir en series lineales y radiales. El reajuste usa el estado anterior y conserva las mallas vinculadas.
-- Se verificaron el manifiesto, el ZIP instalado en un perfil temporal, Undo/Redo y las copias de un subgrupo. Se abrió F9 con eventos simulados y se modificaron sus propiedades por la API. La jaula se probó en segundo plano.
-- Quedan pendientes la revisión con el ratón del panel y los tiradores, y las pruebas en Blender 4.2. El núcleo Rust, SKM8 y el motor de render siguen sin cambios.
+- [x] Mover con desplazamiento XYZ, Rotar con ángulo, eje y pivote, Escalar con factor, pivote y restricción por ejes o dirección, y jaula con tirador original, centro y escala uniforme.
+- [x] Las series lineales y radiales admiten cambio de cantidad y distribución (*N y /N). La colocación reutiliza los métodos de cada operador. transform_history.py valida el ámbito, la malla, la matriz y la geometría que Blender recupera con Undo. Las mallas vinculadas de las copias de grupos se conservan.
+- [x] 62/62 pruebas Rust, compilación Release y once suites en Blender 5.2.0 LTS. La suite v191 también pasó en Blender 4.4.3. Se probaron geometría vinculada, pivotes, ejes, jaula, series, subgrupos anidados bajo un padre girado y rechazo de estados incompatibles.
+- [x] Validación del manifiesto y del ZIP, instalación temporal y eventos simulados. G, R y S se iniciaron por teclado. Se abrió F9 y se ajustaron las propiedades mediante la API de Blender. Se comprobó la sustitución de una serie por otra, las copias de un subgrupo y Undo/Redo. La jaula se verificó en segundo plano.
+- El núcleo Rust, SKM8 y el motor de render permanecen sin cambios.
+
+### v1.9.2 — I6c, curvas y biseles con F9 (2026-12-29)
+
+- [x] Integración de la base v1.9.1 en GitHub (`c2de317`). La v1.9.2 comparte la ejecución del trazado y el reajuste en `curve_history.py`. Comprueba grupo, estado CAD, malla, matriz y bloqueo, y admite el primer trazo que crea un grupo.
+- [x] Radio y segmentos en círculos, polígonos y arcos. El núcleo Rust recalcula el arco de cuerda fija y conserva su lado y trayectoria. El arco de centro admite barrido y cierre de sector. El bisel recupera la selección original para cambiar tamaño y segmentos.
+- [x] 64/64 pruebas Rust, compilación Release, doce suites Blender 5.2.0 LTS, manifiesto y ZIP validados. La suite v192 pasó también en 4.4.3. Incluye instancias vinculadas, radio insuficiente, grupo equivocado, estado obsoleto, bisel excesivo, deshacer y rehacer.
+- [x] El ZIP instalado en un perfil temporal pasó la prueba de Viewport. Con eventos simulados se inició Círculo y se abrió F9. Los reajustes por API de 1, 2 y 3 m con 12, 24 y 16 segmentos dieron una sola figura. Ctrl+Z y Ctrl+Shift+Z pasaron. Se centró la vista de la prueba de Flip para pantallas bajas.
+- SKM8 y el motor de render permanecen sin cambios.
 
 ## 2. Hoja de ruta restante
 
-[Comprobar la base de trabajo](next_steps.md#base-de-trabajo) y continuar con I6c. Empezar por círculo y polígono, seguir con las variantes de arco y terminar con biseles y redondeos. Registrar por separado los resultados de las pruebas de cada herramienta.
+Comprobar manualmente F9 y los tiradores de la jaula con el ratón. Probar en Blender 4.2. Ver [next_steps.md](next_steps.md).

@@ -1,28 +1,26 @@
 # BlendSketch — Plan de Continuación (`next_steps.md`)
 
-> **Última entrega probada:** v1.9.1. Este cambio documental se hizo sobre la base v1.9.0 de GitHub.
-> Leer antes: [agents.md](agents.md), [progress.md](progress.md), [render_engine_spec.md](render_engine_spec.md).
-
----
+> **Entrega del 2026-12-29** · v1.9.2 (I6c). La base v1.9.1 está integrada en GitHub desde `c2de317`.
+> Leer antes [agents.md](agents.md), [progress.md](progress.md) y [render_engine_spec.md](render_engine_spec.md).
 
 ## Estado de la fase I
 
-I6b está terminado en la v1.9.1. El siguiente desarrollo es **I6c, reajuste de curvas y biseles con F9**.
+I6c está implementado. El siguiente paso es **validar la interacción con el ratón y comprobar Blender 4.2** antes de pasar al diagnóstico de la fase R.
 
 ### Base de trabajo
 
-1. Comprueba la versión en `blender_addon/blender_manifest.toml` y la presencia de `blender_addon/transform_history.py` y `tests/test_blender_v191.py`. Si I6b ya está integrado, sigue con I6c.
-2. Si la copia sigue en v1.9.0, recupera **BlendSketch-1.9.1-proyecto.zip** del espacio Blend Sketch Render. SHA-256 del proyecto completo: `ca02c96eb1d5198bdb4e50d875bbd8fa8e9fac98126406bd8d2241f3b1bde33c`. El ZIP instalable por sí solo no incluye todo el proyecto.
-3. Compara con el commit `39f0849`. Integra el manifiesto, los operadores de transformación y escala, el historial de transformaciones, README y las pruebas. Conserva estas instrucciones y cualquier cambio posterior. Respeta `.gitignore` para excluir paquetes, binarios y cachés.
-4. En Windows con Blender 5.2 ejecuta `.\build.ps1 -Viewport`. La referencia de I6b son 62 pruebas Rust, once suites Blender y el Viewport. Si falta el entorno, registra la validación pendiente.
+1. Comprueba `version = "1.9.2"` en el manifiesto, `blender_addon/curve_history.py` y `tests/test_blender_v192.py`. Usa el binario compilado para esta versión. El anterior carece de `preview_radius_arc`.
+2. En Windows ejecuta `.\build.ps1 -Viewport` con Blender 5.2 para repetir las 64 pruebas Rust, doce suites de Blender y la prueba del ZIP instalado. Para trabajar sin ventanas omite `-Viewport`. No publiques binarios ni cachés en Git.
+3. Repite los casos de la sección 5 con el ratón. En Blender 4.2 verifica la instalación, el registro y la suite v192. Anota versión, operación, parámetros y resultado. La suite v192 ya pasó en Blender 4.4.3.
+4. Mantén el diagnóstico de aristas nativas y Loop Cut separado del trabajo en el complemento. No modificar `sketch-engine`.
 
-### I6c — Orden de implementación y pruebas
+### I6c — Casos de regresión
 
-1. **Círculo y polígono.** Empieza por `SKETCH_OT_draw_circle` en `blender_addon/operators/curves.py`. Conserva centro, plano, orientación y tipo. Expón radio y segmentos en F9. Prueba 1 → 2 → 3 m y 12 → 24 → 16 segmentos. Debe quedar una sola figura de 3 m y 16 segmentos, con el tipo de arista original.
+1. **Círculo y polígono.** Comprueba `SKETCH_OT_draw_circle` en `blender_addon/operators/curves.py`. Conserva centro, plano, orientación y tipo. Expón radio y segmentos en F9. Prueba 1 → 2 → 3 m y 12 → 24 → 16 segmentos. Debe quedar una sola figura de 3 m y 16 segmentos, con el tipo de arista original.
 2. **Arcos.** Revisa los operadores de dos puntos, centro y tres puntos. Conserva el sentido y los anclajes de cada modalidad. En un arco con extremos fijos rechaza un radio menor que la mitad de la cuerda. Comprueba que invertir la orientación del plano preserve el arco elegido.
-3. **Bisel y redondeo.** Revisa `SKETCH_OT_bevel_edges` en `blender_addon/entity_info.py`. Ya tiene propiedades y `execute`. Comprueba primero qué funciona en F9. Recupera las aristas originales al variar ancho, radio o segmentos. Prueba el paso de chaflán a redondeo y un radio excesivo sin dejar geometría parcial.
+3. **Bisel y redondeo.** Revisa `SKETCH_OT_bevel_edges` en `blender_addon/entity_info.py`. Recupera las aristas originales al variar ancho, radio o segmentos. Prueba el paso de chaflán a redondeo y un radio excesivo sin dejar geometría parcial.
 
-**Criterios de cierre.** Comparar cada reajuste con una ejecución directa del valor final. Probar instancias vinculadas, grupo equivocado, datos obsoletos, cancelación y un único Ctrl+Z seguido de Ctrl+Shift+Z. Añadir una suite de regresión y una prueba de Viewport con el ZIP instalado. Actualizar el registro y marcar I6c al validar los resultados.
+**Criterios de cierre.** Comparar cada reajuste con una ejecución directa del valor final. Probar instancias vinculadas, grupo equivocado, datos obsoletos, cancelación y un único Ctrl+Z seguido de Ctrl+Shift+Z. Mantener la suite de regresión v192 y la prueba de Viewport con el ZIP instalado.
 
 ## 1. Dónde quedamos
 
@@ -39,6 +37,7 @@ I6b está terminado en la v1.9.1. El siguiente desarrollo es **I6c, reajuste de 
 | v1.8.2 | Agrupación mixta, cursor, Mirror y menú radial de Push/Pull | Rust, nueve suites y Viewport |
 | v1.9.0 | Historial CAD y F9 en Push/Pull y Offset | 62 pruebas Rust, diez suites Blender 5.2 y Viewport con el ZIP instalado |
 | v1.9.1 | F9 en transformaciones, jaula y series | 62 pruebas Rust, once suites Blender 5.2 y Viewport. Suite v191 en 4.4.3 |
+| v1.9.2 | F9 en curvas, biseles y redondeos | 64 pruebas Rust, doce suites Blender 5.2 y Viewport. Suite v192 en 4.4.3 |
 
 ## 2. Riesgos pendientes
 
@@ -89,7 +88,7 @@ La edición de longitud, radio y segmentos requiere geometría libre, sin huecos
 - [x] I5. Historial de selección y restauración de contexto con Undo/Redo.
 - [x] I6a. Ajustar última operación en Push/Pull clásico, Normales, Individual, Vectorial y Offset. Recuperar la selección o la cara pulsada sin acumular cambios.
 - [x] I6b (v1.9.1). Ampliar F9 a transformaciones, copias y series. Comprobar el pivote, el eje, los subgrupos y las instancias.
-- [ ] I6c. Revisar F9 en curvas y biseles, con radio, segmentos y validación del resultado.
+- [x] I6c (v1.9.2). F9 en curvas y biseles, con radio, segmentos y validación del resultado.
 - [ ] Fase R aparte. Aristas nativas y Loop Cut en RenderEngine propio, diagnosticar sin modificarlo en esta fase.
 
 ## 4. Reglas que NO se deben romper
@@ -132,6 +131,9 @@ En Blender 5.2 se verificaron visualmente el panel Atajos, la barra T en dos col
 1. En el perfil habitual, seleccionar una cara con clic y otras con caja, entrar a un subgrupo y salir con Esc. Probar Ctrl+Z y Ctrl+Shift+Z paso a paso. Comprobar que los atajos nativos funcionan al salir.
 2. En un cubo, seleccionar dos caras perpendiculares y extruir 0,5 m por Normales. Desmarcar Espesor uniforme en el panel inferior izquierdo con el ratón. La esquina debe cambiar sin pedir otra selección. Repetir con F9 y revisar la instancia vinculada.
 3. Probar una cara sin preselección y pasar de 1 a 2 y 3 m. Confirmar una altura final de 3 m. Repetir con Offset en una cadena de aristas. La prueba de Viewport abre F9 con eventos simulados y modifica las propiedades mediante la API. Queda pendiente el uso manual del panel en Blender 5.2 y la comprobación en 4.2.
+4. Abrir F9 con el ratón sobre el Viewport y editar los controles del círculo. Probar radios de 1, 2 y 3 m y pasar de 12 a 24 y 16 segmentos. El test automático abre F9 con teclado simulado y cambia las propiedades por API. Hacer lo mismo con el polígono y revisar el sombreado.
+5. En un arco con extremos separados 2 m, probar 0,9 m y luego 1,5 m de radio. Confirmar el rechazo del primero y comprobar los extremos y el lado del segundo. En tres puntos, el punto intermedio orienta el arco y puede quedar fuera al cambiar el radio. Revisar también el barrido y el cierre del sector por centro.
+6. Cambiar de chaflán a redondeo en un prisma, deshacer y rehacer. Comprobar que sigue vinculado a su instancia. Revisar los tiradores de la jaula de escala en un subgrupo girado.
 
 ## 6. Continuación
 

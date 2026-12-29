@@ -517,6 +517,19 @@ impl SketchKernel {
         ))
     }
 
+    #[allow(clippy::type_complexity)]
+    fn preview_radius_arc(
+        &self, start: [f64; 3], end: [f64; 3], via: [f64; 3], center: [f64; 3],
+        radius: f64, segments: usize,
+    ) -> PyResult<(Vec<[f64; 3]>, [f64; 3])> {
+        let (points, c) = operations::arc_with_radius(
+            start.into(), end.into(), via.into(), center.into(), radius, segments,
+        ).ok_or_else(|| PyValueError::new_err(
+            "Arco inválido. El radio debe ser al menos la mitad de la cuerda",
+        ))?;
+        Ok((points.into_iter().map(|p| p.to_array()).collect(), c.to_array()))
+    }
+
     /// Calcula los vértices 3D de un Círculo o Polígono regular (`(pts, radius)`)
     fn preview_circle(
         &self,
