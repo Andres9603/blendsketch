@@ -1,0 +1,277 @@
+import bpy
+
+from .hierarchy import register_handlers, unregister_handlers
+from .modal_tools import (
+    SKETCH_OT_add_dimension,
+    SKETCH_OT_clear_dimensions,
+    SKETCH_OT_clear_guides,
+    SKETCH_OT_clipboard_action,
+    SKETCH_OT_context_dblclick,
+    SKETCH_OT_context_menu,
+    SKETCH_OT_create_group_from_slice,
+    SKETCH_OT_create_paint_material,
+    SKETCH_OT_curve_action,
+    SKETCH_OT_delete_selected,
+    SKETCH_OT_divide_edge,
+    SKETCH_OT_draw_arc,
+    SKETCH_OT_draw_arc_3pt,
+    SKETCH_OT_draw_arc_center,
+    SKETCH_OT_draw_circle,
+    SKETCH_OT_draw_freehand,
+    SKETCH_OT_draw_line,
+    SKETCH_OT_draw_rectangle,
+    SKETCH_OT_draw_rotated_rectangle,
+    SKETCH_OT_enter_selected_group,
+    SKETCH_OT_eraser,
+    SKETCH_OT_exit_context,
+    SKETCH_OT_explode_group,
+    SKETCH_OT_flip_along,
+    SKETCH_OT_flip_planes,
+    SKETCH_OT_flip_modifier,
+    SKETCH_OT_follow_me,
+    SKETCH_OT_intersect_faces,
+    SKETCH_OT_make_component,
+    SKETCH_OT_make_group,
+    SKETCH_OT_make_unique,
+    SKETCH_OT_move_array,
+    SKETCH_OT_multi_push_pull,
+    SKETCH_OT_new_empty_group,
+    SKETCH_OT_offset_face,
+    SKETCH_OT_orient_faces,
+    SKETCH_OT_paint_bucket,
+    SKETCH_OT_place_component_instance,
+    SKETCH_OT_place_section_plane,
+    SKETCH_OT_protractor_guide,
+    SKETCH_OT_push_pull,
+    SKETCH_OT_reset_axes,
+    SKETCH_OT_resize_group_by_tape,
+    SKETCH_OT_reverse_faces,
+    SKETCH_OT_rotate_array,
+    SKETCH_OT_scale_cage,
+    SKETCH_OT_scale_selection,
+    SKETCH_OT_section_action,
+    SKETCH_OT_select,
+    SKETCH_OT_select_action,
+    SKETCH_OT_select_paint_preset,
+    SKETCH_OT_set_axes,
+    SKETCH_OT_soften_by_angle,
+    SKETCH_OT_soften_edges,
+    SKETCH_OT_solid_boolean,
+    SKETCH_OT_tape_measure,
+    SKETCH_OT_toggle_lock_group,
+    SKETCH_OT_visibility_action,
+    VIEW3D_MT_blendsketch_context,
+)
+from .entity_info import ENTITY_CLASSES
+from .annotations import ANNOTATION_CLASSES
+from .pages import PAGE_CLASSES, SketchPage
+from .exchange import EXCHANGE_CLASSES
+from .shortcuts import (
+    SKETCH_OT_capture_shortcut,
+    SKETCH_OT_open_shortcuts_popup,
+    SKETCH_OT_reset_shortcuts,
+    SKETCH_OT_shortcut_action,
+    VIEW3D_MT_sketch_push_pull_pie,
+    SketchAddonPreferences,
+    VIEW3D_PT_blendsketch_panel,
+    rebuild_sketch_shortcut_keymaps,
+    unregister_sketch_shortcut_keymaps,
+)
+from .tools_toolbar import (
+    SKETCH_GGT_snap_hover,
+    SKETCH_GT_snap_probe,
+    SKETCH_TOOL_arc,
+    SKETCH_TOOL_axes,
+    SKETCH_TOOL_circle,
+    SKETCH_TOOL_dimension,
+    SKETCH_TOOL_eraser,
+    SKETCH_TOOL_flip,
+    SKETCH_TOOL_follow_me,
+    SKETCH_TOOL_line,
+    SKETCH_TOOL_move_array,
+    SKETCH_TOOL_offset,
+    SKETCH_TOOL_paint,
+    SKETCH_TOOL_protractor,
+    SKETCH_TOOL_push_pull,
+    SKETCH_TOOL_push_pull_individual,
+    SKETCH_TOOL_push_pull_normals,
+    SKETCH_TOOL_push_pull_vector,
+    SKETCH_TOOL_rectangle,
+    SKETCH_TOOL_rotate,
+    SKETCH_TOOL_scale,
+    SKETCH_TOOL_section,
+    SKETCH_TOOL_select,
+    SKETCH_TOOL_tape,
+    SketchSnapSettings,
+)
+from .viewport_overlay import cleanup_all_draw_handlers, register_overlay_handlers
+
+CLASSES = (
+    SketchSnapSettings,
+    SketchAddonPreferences,
+    SKETCH_OT_shortcut_action,
+    VIEW3D_MT_sketch_push_pull_pie,
+    SKETCH_OT_open_shortcuts_popup,
+    SKETCH_OT_capture_shortcut,
+    SKETCH_OT_reset_shortcuts,
+    VIEW3D_PT_blendsketch_panel,
+    VIEW3D_MT_blendsketch_context,
+    SKETCH_GT_snap_probe,
+    SKETCH_GGT_snap_hover,
+    SKETCH_OT_select,
+    SKETCH_OT_select_action,
+    SKETCH_OT_curve_action,
+    SKETCH_OT_clipboard_action,
+    SKETCH_OT_toggle_lock_group,
+    SKETCH_OT_visibility_action,
+    SKETCH_OT_eraser,
+    SKETCH_OT_delete_selected,
+    SKETCH_OT_clear_guides,
+    SKETCH_OT_context_dblclick,
+    SKETCH_OT_context_menu,
+    SKETCH_OT_divide_edge,
+    SKETCH_OT_reverse_faces,
+    SKETCH_OT_orient_faces,
+    SKETCH_OT_soften_edges,
+    SKETCH_OT_soften_by_angle,
+    SKETCH_OT_intersect_faces,
+    SKETCH_OT_solid_boolean,
+    SKETCH_OT_flip_along,
+    SKETCH_OT_flip_planes,
+    SKETCH_OT_flip_modifier,
+    SKETCH_OT_enter_selected_group,
+    SKETCH_OT_exit_context,
+    SKETCH_OT_explode_group,
+    SKETCH_OT_new_empty_group,
+    SKETCH_OT_make_group,
+    SKETCH_OT_make_unique,
+    SKETCH_OT_draw_line,
+    SKETCH_OT_draw_freehand,
+    SKETCH_OT_draw_rectangle,
+    SKETCH_OT_draw_rotated_rectangle,
+    SKETCH_OT_draw_circle,
+    SKETCH_OT_draw_arc,
+    SKETCH_OT_draw_arc_center,
+    SKETCH_OT_draw_arc_3pt,
+    SKETCH_OT_push_pull,
+    SKETCH_OT_multi_push_pull,
+    SKETCH_OT_follow_me,
+    SKETCH_OT_offset_face,
+    SKETCH_OT_move_array,
+    SKETCH_OT_rotate_array,
+    SKETCH_OT_scale_selection,
+    SKETCH_OT_scale_cage,
+    SKETCH_OT_tape_measure,
+    SKETCH_OT_resize_group_by_tape,
+    SKETCH_OT_protractor_guide,
+    SKETCH_OT_set_axes,
+    SKETCH_OT_reset_axes,
+    SKETCH_OT_select_paint_preset,
+    SKETCH_OT_create_paint_material,
+    SKETCH_OT_paint_bucket,
+    SKETCH_OT_place_section_plane,
+    SKETCH_OT_section_action,
+    SKETCH_OT_create_group_from_slice,
+    SKETCH_OT_make_component,
+    SKETCH_OT_place_component_instance,
+    SKETCH_OT_add_dimension,
+    SKETCH_OT_clear_dimensions,
+    *ENTITY_CLASSES,
+    *ANNOTATION_CLASSES,
+    *PAGE_CLASSES,
+    *EXCHANGE_CLASSES,
+)
+
+TOOLS = (
+    (SKETCH_TOOL_select, {"after": {"builtin.measure"}, "separator": True, "group": False}),
+    (SKETCH_TOOL_eraser, {"after": {"sketch_mode.select_tool"}, "separator": False, "group": False}),
+    (SKETCH_TOOL_paint, {"after": {"sketch_mode.eraser_tool"}, "separator": False, "group": False}),
+    (SKETCH_TOOL_line, {"after": {"sketch_mode.paint_tool"}, "separator": False, "group": False}),
+    (SKETCH_TOOL_rectangle, {"after": {"sketch_mode.line_tool"}, "separator": False, "group": False}),
+    (SKETCH_TOOL_circle, {"after": {"sketch_mode.rectangle_tool"}, "separator": False, "group": False}),
+    (SKETCH_TOOL_arc, {"after": {"sketch_mode.circle_tool"}, "separator": False, "group": False}),
+    # Registrar primero las herramientas superiores posteriores a `arc_tool` para que el grupo desplegable Push/Pull
+    # no absorba `follow_me` dentro de su submenú en `bpy.utils.register_tool`:
+    (SKETCH_TOOL_follow_me, {"after": {"sketch_mode.arc_tool"}, "separator": False, "group": False}),
+    (SKETCH_TOOL_offset, {"after": {"sketch_mode.follow_me_tool"}, "separator": False, "group": False}),
+    (SKETCH_TOOL_move_array, {"after": {"sketch_mode.offset_tool"}, "separator": False, "group": False}),
+    (SKETCH_TOOL_rotate, {"after": {"sketch_mode.move_array_tool"}, "separator": False, "group": False}),
+    (SKETCH_TOOL_scale, {"after": {"sketch_mode.rotate_tool"}, "separator": False, "group": False}),
+    (SKETCH_TOOL_flip, {"after": {"sketch_mode.scale_tool"}, "separator": False, "group": False}),
+    (SKETCH_TOOL_tape, {"after": {"sketch_mode.flip_tool"}, "separator": False, "group": False}),
+    (SKETCH_TOOL_protractor, {"after": {"sketch_mode.tape_tool"}, "separator": False, "group": False}),
+    (SKETCH_TOOL_dimension, {"after": {"sketch_mode.protractor_tool"}, "separator": False, "group": False}),
+    (SKETCH_TOOL_section, {"after": {"sketch_mode.dimension_tool"}, "separator": False, "group": False}),
+    (SKETCH_TOOL_axes, {"after": {"sketch_mode.section_tool"}, "separator": False, "group": False}),
+    # Grupo desplegable Multi-Push/Pull insertado justo después de `arc_tool` (y antes de `follow_me_tool`)
+    (SKETCH_TOOL_push_pull, {"after": {"sketch_mode.arc_tool"}, "separator": False, "group": True}),
+    (SKETCH_TOOL_push_pull_normals, {"after": {"sketch_mode.push_pull_tool"}, "separator": False, "group": False}),
+    (SKETCH_TOOL_push_pull_individual, {"after": {"sketch_mode.push_pull_tool"}, "separator": False, "group": False}),
+    (SKETCH_TOOL_push_pull_vector, {"after": {"sketch_mode.push_pull_tool"}, "separator": False, "group": False}),
+)
+
+_ADDON_KEYMAPS = []
+
+
+def _deferred_keymap_sync():
+    try:
+        rebuild_sketch_shortcut_keymaps()
+    except Exception:
+        pass
+    return None
+
+
+def _register_global_keymaps():
+    wm = bpy.context.window_manager
+    kc = wm.keyconfigs.addon if wm is not None else None
+    if kc is None:
+        return
+    # Doble Clic sobre cualquier SketchGroup en `3D View` y `Object Mode` para entrar/salir con prioridad limpia
+    for km_name, sp_type in (('3D View', 'VIEW_3D'), ('Object Mode', 'EMPTY')):
+        km = kc.keymaps.new(name=km_name, space_type=sp_type)
+        try:
+            kmi_dbl = km.keymap_items.new("sketch_mode.context_dblclick", 'LEFTMOUSE', 'DOUBLE_CLICK', head=True)
+        except TypeError:
+            kmi_dbl = km.keymap_items.new("sketch_mode.context_dblclick", 'LEFTMOUSE', 'DOUBLE_CLICK')
+        _ADDON_KEYMAPS.append((km, kmi_dbl))
+    rebuild_sketch_shortcut_keymaps()
+    try:
+        bpy.app.timers.register(_deferred_keymap_sync, first_interval=0.15)
+    except Exception:
+        pass
+
+
+def _unregister_global_keymaps():
+    unregister_sketch_shortcut_keymaps()
+    for km, kmi in _ADDON_KEYMAPS:
+        try:
+            km.keymap_items.remove(kmi)
+        except Exception:
+            pass
+    _ADDON_KEYMAPS.clear()
+
+
+def register():
+    for cls in CLASSES:
+        bpy.utils.register_class(cls)
+    bpy.types.Scene.sketch_pages = bpy.props.CollectionProperty(type=SketchPage)
+    bpy.types.Scene.sketch_snaps = bpy.props.PointerProperty(type=SketchSnapSettings)
+    for tool_cls, kwargs in TOOLS:
+        bpy.utils.register_tool(tool_cls, **kwargs)
+    _register_global_keymaps()
+    register_handlers()
+    register_overlay_handlers()
+
+
+def unregister():
+    _unregister_global_keymaps()
+    cleanup_all_draw_handlers()
+    unregister_handlers()
+    for tool_cls, _ in reversed(TOOLS):
+        bpy.utils.unregister_tool(tool_cls)
+    if hasattr(bpy.types.Scene, "sketch_pages"):
+        del bpy.types.Scene.sketch_pages
+    if hasattr(bpy.types.Scene, "sketch_snaps"):
+        del bpy.types.Scene.sketch_snaps
+    for cls in reversed(CLASSES):
+        bpy.utils.unregister_class(cls)

@@ -1,0 +1,15 @@
+schema_version = "1.0.0"
+
+id = "sketch_mode_core"
+version = "1.9.0"
+name = "SketchMode CAD Engine"
+tagline = "Modelado topológico estilo SketchUp acelerado con Rust"
+maintainer = "Andres"
+type = "add-on"
+
+blender_version_min = "4.2.0"
+license = ["SPDX:GPL-3.0-or-later"]
+platforms = ["windows-x64"]
+
+[permissions]
+files = "Importar y exportar geometría OBJ y líneas DXF"
