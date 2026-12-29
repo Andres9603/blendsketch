@@ -4,6 +4,7 @@ import bpy
 from bpy_extras import view3d_utils
 from mathutils import Matrix, Vector
 
+from ..transform_history import capture_transform, replay_transform, draw_array
 from ..hierarchy import (
     KERNEL,
     compute_hierarchy_local_bounds,
@@ -97,6 +98,34 @@ class SKETCH_OT_move_array(bpy.types.Operator):
     bl_label = "Sketch Move / Array"
     bl_options = {'REGISTER', 'UNDO'}
 
+
+    displacement: bpy.props.FloatVectorProperty(name="Desplazamiento", subtype='TRANSLATION', unit='LENGTH')
+    vertex_only: bpy.props.BoolProperty(options={'HIDDEN', 'SKIP_SAVE'})
+
+    operation_source: bpy.props.StringProperty(options={'HIDDEN', 'SKIP_SAVE'})
+    copy_mode: bpy.props.BoolProperty(name="Copiar", options={'SKIP_SAVE'})
+    array_count: bpy.props.IntProperty(name="Copias", default=1, min=1, soft_max=50, options={'SKIP_SAVE'})
+    array_mode: bpy.props.EnumProperty(name="Distribución", items=[
+        ('MUL', "Multiplicar (*N)", "Repetir el paso indicado"),
+        ('DIV', "Dividir (/N)", "Distribuir copias hasta el destino indicado"),
+    ], options={'SKIP_SAVE'})
+
+    def execute(self, context):
+        return replay_transform(self, context)
+
+    def draw(self, context):
+        self.layout.prop(self, "displacement")
+        if not self.vertex_only:
+            draw_array(self, self.layout)
+
+    def _replay(self, context, params):
+        self.base_pt = Vector(params["base"])
+        self.auto_picked_kind = params["pick"]
+        self.committed_delta = Vector(self.displacement)
+        if not all(map(math.isfinite, self.committed_delta)) or self.committed_delta.length <= 1e-7:
+            raise ValueError("Indica un desplazamiento distinto de cero")
+        self._rebuild_placed_copies(context)
+
     def _world_delta_to_local(self, delta_world: Vector) -> list[float]:
         inv_m = self.orig_matrix.inverted_safe()
         d_loc = (inv_m @ (self.base_pt + delta_world)) - (inv_m @ self.base_pt)
@@ -130,6 +159,7 @@ class SKETCH_OT_move_array(bpy.types.Operator):
                     context.view_layer.update()
 
     def _rebuild_placed_copies(self, context):
+        self.displacement = self.committed_delta
         if self.element_mode:
             KERNEL.restore_context(self.ctx_id, self.orig_blob, self.orig_rev)
             KERNEL.restore_selection_snapshot(
@@ -414,14 +444,11 @@ class SKETCH_OT_move_array(bpy.types.Operator):
             pt_plane = intersect_ray_plane(context, mx, my, anchor_w, view_dir)
             self.base_pt = pt_plane if pt_plane is not None else anchor_w
 
-        if self.element_mode:
-            self.orig_blob = bytes(KERNEL.serialize_context(self.ctx_id))
-            self.orig_rev = int(KERNEL.context_revision(self.ctx_id) or 1)
-            sf, se = KERNEL.get_selection_snapshot(self.ctx_id)
-            self.orig_sel_faces = list(sf)
-            self.orig_sel_edges = list(se)
-            self.orig_sel_verts = list(KERNEL.get_selected_vertices(self.ctx_id))
-
+        self.vertex_only = self.auto_picked_kind == "VERTEX"
+        self.operation_source = capture_transform(
+            target, self.element_mode, self.auto_selected_temp, operator=self,
+            base=list(self.base_pt), pick=self.auto_picked_kind,
+        )
         self.current_pt = self.base_pt.copy()
         self.committed_delta = Vector((0.0, 0.0, 0.0))
         self.copy_mode = bool(event.ctrl)
@@ -641,6 +668,38 @@ class SKETCH_OT_rotate_array(bpy.types.Operator):
     bl_label = "Sketch Rotate / Radial Array"
     bl_options = {'REGISTER', 'UNDO'}
 
+
+    angle: bpy.props.FloatProperty(name="Ángulo", subtype='ANGLE', unit='ROTATION')
+    rotation_axis: bpy.props.FloatVectorProperty(name="Eje mundial", default=(0., 0., 1.))
+    pivot: bpy.props.FloatVectorProperty(name="Pivote mundial", subtype='TRANSLATION', unit='LENGTH')
+
+    operation_source: bpy.props.StringProperty(options={'HIDDEN', 'SKIP_SAVE'})
+    copy_mode: bpy.props.BoolProperty(name="Copiar", options={'SKIP_SAVE'})
+    array_count: bpy.props.IntProperty(name="Copias", default=1, min=1, soft_max=50, options={'SKIP_SAVE'})
+    array_mode: bpy.props.EnumProperty(name="Distribución", items=[
+        ('MUL', "Multiplicar (*N)", "Repetir el paso indicado"),
+        ('DIV', "Dividir (/N)", "Distribuir copias hasta el destino indicado"),
+    ], options={'SKIP_SAVE'})
+
+    def execute(self, context):
+        return replay_transform(self, context)
+
+    def draw(self, context):
+        self.layout.prop(self, "angle")
+        self.layout.prop(self, "rotation_axis")
+        self.layout.prop(self, "pivot")
+        draw_array(self, self.layout)
+
+    def _replay(self, context, params):
+        self.axis_world = Vector(self.rotation_axis)
+        self.center_pt = Vector(self.pivot)
+        self.committed_angle_rad = self.angle
+        if (not all(map(math.isfinite, (*self.center_pt, *self.axis_world, self.angle)))
+                or self.axis_world.length < 1e-7 or abs(self.angle) <= 1e-7):
+            raise ValueError("Indica un eje válido y un ángulo distinto de cero")
+        self.axis_world.normalize()
+        self._rebuild_placed_rotations(context)
+
     def _set_axis_plane(self, code: int):
         _ow, xw, yw, zw, _ = get_working_axes_world(bpy.context, getattr(self, "target_obj", None))
         self.plane_code = code
@@ -691,6 +750,9 @@ class SKETCH_OT_rotate_array(bpy.types.Operator):
         return t_to @ rot_m @ t_back @ self.orig_matrix
 
     def _rebuild_placed_rotations(self, context):
+        self.angle = self.committed_angle_rad
+        self.rotation_axis = self.axis_world
+        self.pivot = self.center_pt
         if self.element_mode:
             KERNEL.restore_context(self.ctx_id, self.orig_blob, self.orig_rev)
             KERNEL.restore_selection_snapshot(self.ctx_id, self.orig_sel_faces, self.orig_sel_edges, getattr(self, "orig_sel_verts", []))
@@ -912,6 +974,9 @@ class SKETCH_OT_rotate_array(bpy.types.Operator):
             self.report({'INFO'}, "Selecciona aristas, caras o un Grupo primero (o apunta sobre ellos) para usar Rotar")
             return {'CANCELLED'}
 
+        if not self.element_mode and is_sketch_group_locked(target):
+            self.report({'WARNING'}, "El grupo está bloqueado")
+            return {'CANCELLED'}
         for sel in list(context.selected_objects):
             if sel != target:
                 sel.select_set(False)
@@ -954,14 +1019,6 @@ class SKETCH_OT_rotate_array(bpy.types.Operator):
             else:
                 self._set_axis_plane(3)
 
-        if self.element_mode:
-            self.orig_blob = bytes(KERNEL.serialize_context(self.ctx_id))
-            self.orig_rev = int(KERNEL.context_revision(self.ctx_id) or 1)
-            sf, se = KERNEL.get_selection_snapshot(self.ctx_id)
-            self.orig_sel_faces = list(sf)
-            self.orig_sel_edges = list(se)
-            self.orig_sel_verts = list(KERNEL.get_selected_vertices(self.ctx_id))
-
         fallback = Vector((1.0, 0.0, 0.0)) if abs(self.axis_world.x) < 0.9 else Vector((0.0, 1.0, 0.0))
         self.ref_arm_dir = (fallback - self.axis_world * fallback.dot(self.axis_world)).normalized()
         if invoked_by_key:
@@ -972,6 +1029,7 @@ class SKETCH_OT_rotate_array(bpy.types.Operator):
                 if arm_init.length > 1e-4:
                     self.ref_arm_dir = arm_init.normalized()
 
+        self.operation_source = capture_transform(target, self.element_mode, self.auto_selected_temp, operator=self)
         self.current_angle_rad = 0.0
         self.committed_angle_rad = 0.0
         self.copy_mode = bool(event.ctrl)
@@ -1133,6 +1191,8 @@ class SKETCH_OT_rotate_array(bpy.types.Operator):
         self._cleanup(context)
 
     def _cleanup(self, context):
+        if self.auto_selected_temp:
+            KERNEL.clear_selection(self.ctx_id)
         save_edit_history(context)
         OVERLAY_STATE.clear()
         if context.area is not None:

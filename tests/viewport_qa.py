@@ -417,6 +417,127 @@ def run():
     print("F9 REPEAT PICKED FACE + OFFSET EVEN + VECTOR + UNDO/REDO OK",flush=True)
 
 
+    # I6b. Real modal entry, then Blender's own redo stack for each adjustment.
+    key("SPACE")
+    yield
+    key("A", ctrl=True)
+    yield
+
+    def current_bounds():
+        return kernel.graph_bounds(h.ensure_sketch_context(bpy.data.objects["RedoViewport"]))
+
+    def adjust(name, **values):
+        op = ctx.window_manager.operators[-1]
+        assert op.bl_idname == "SKETCH_MODE_OT_" + name, op.bl_idname
+        assert op.properties.operation_source
+        for prop, value in values.items():
+            setattr(op.properties, prop, value)
+        assert bpy.ops.ed.undo_redo("EXEC_DEFAULT", True) == {'FINISHED'}
+
+    key("G")
+    yield
+    assert overlay.OVERLAY_STATE.modal_active
+    key("X")
+    yield
+    window.event_simulate(type="MOUSEMOVE", value="NOTHING",
+                          x=region.x + region.width//2 + 120, y=region.y + region.height//2)
+    yield
+    key("ONE")
+    key("RET")
+    yield
+    assert not overlay.OVERLAY_STATE.modal_active
+    key("F9")
+    yield
+    key("ESC")
+    yield
+    for delta in (2., 3.):
+        adjust("move_array", displacement=(delta,0,0))
+        yield
+        assert abs(current_bounds()[0][0]-final[0][0]-delta) < 1e-5, current_bounds()
+    for mode, count, end in [('MUL', 2, 24.), ('DIV', 3, 12.)]:
+        adjust("move_array", displacement=(12,0,0), copy_mode=True, array_count=count, array_mode=mode)
+        yield
+        actual = current_bounds()
+        assert abs(actual[1][0]-final[1][0]-end) < 1e-5 and abs(actual[0][0]-final[0][0]) < 1e-5, actual
+    key("Z",ctrl=True)
+    yield
+    assert current_bounds() == final, current_bounds()
+    print("F9 MOVE + MULTIPLY + DIVIDE + UNDO OK", flush=True)
+    key("R")
+    yield
+    key("Z")
+    key("NINE")
+    key("ZERO")
+    key("RET")
+    yield
+    adjust("rotate_array", pivot=(5,0,0), rotation_axis=(0,0,1), angle=3.14159265)
+    yield
+    assert abs(current_bounds()[0][0]-8.) < 1e-5, current_bounds()
+    key("Z",ctrl=True)
+    yield
+    assert current_bounds() == final
+    key("S")
+    yield
+    key("X")
+    key("TWO")
+    key("RET")
+    yield
+    assert abs(current_bounds()[1][0]-4.) < 1e-5, current_bounds()
+    adjust("scale_selection", factor=3.)
+    yield
+    assert abs(current_bounds()[1][0]-6.) < 1e-5, current_bounds()
+    key("Z",ctrl=True)
+    yield
+    assert current_bounds() == final
+    key("Z",ctrl=True,shift=True)
+    yield
+    assert abs(current_bounds()[1][0]-6.) < 1e-5, current_bounds()
+    print("F9 ROTATE PIVOT + SCALE X + UNDO/REDO OK", flush=True)
+
+
+    # A closed child may never have been opened. Its mesh and parent must survive redo.
+    parent = bpy.data.objects["RedoViewport"]
+    kernel.clear_all_selections()
+    child_cid = kernel.create_context()
+    kernel.add_polyline(child_cid, [[0,0,0],[1,0,0],[1,1,0],[0,1,0]], True)
+    child = h.create_sketch_group_object(ctx, "F9Child", child_cid, parent_obj=parent)
+    for item in list(ctx.selected_objects):
+        item.select_set(False)
+    child.select_set(True)
+    ctx.view_layer.objects.active = child
+    h.save_edit_history(ctx)
+    bpy.ops.ed.undo_push(message="Subgrupo para serie")
+    yield
+    key("G")
+    yield
+    key("C")
+    key("X")
+    yield
+    window.event_simulate(type="MOUSEMOVE", value="NOTHING",
+                          x=region.x + region.width//2 + 220, y=region.y + region.height//2)
+    yield
+    key("TWO")
+    key("RET")
+    yield
+    key("RET")
+    yield
+    assert not overlay.OVERLAY_STATE.modal_active
+    assert len(bpy.data.objects["RedoViewport"].children) == 2
+    for mode, count, step in [("MUL", 3, 6.), ("DIV", 2, 3.)]:
+        adjust("move_array", displacement=(6,0,0), array_count=count, array_mode=mode)
+        yield
+        original = bpy.data.objects["F9Child"]
+        copies = sorted(original.parent.children, key=lambda o:o.matrix_world.translation.x)
+        assert len(copies) == count+1, len(copies)
+        for i, item in enumerate(copies):
+            assert item.data == original.data
+            assert abs(item.matrix_world.translation.x - original.matrix_world.translation.x - i*step) < 1e-5
+    key("Z", ctrl=True)
+    yield
+    assert len(bpy.data.objects["RedoViewport"].children) == 1
+    print("F9 LINKED CHILD ARRAY + UNDO OK", flush=True)
+
+
 steps = run()
 
 

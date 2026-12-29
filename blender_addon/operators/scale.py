@@ -4,6 +4,7 @@ import bpy
 from bpy_extras import view3d_utils
 from mathutils import Matrix, Vector
 
+from ..transform_history import capture_transform, replay_transform
 from ..hierarchy import (
     KERNEL,
     compute_hierarchy_local_bounds,
@@ -45,6 +46,38 @@ class SKETCH_OT_scale_selection(bpy.types.Operator):
     bl_idname = "sketch_mode.scale_selection"
     bl_label = "Sketch Scale (Escalar)"
     bl_options = {'REGISTER', 'UNDO'}
+
+
+    pivot: bpy.props.FloatVectorProperty(name="Pivote mundial", subtype='TRANSLATION', unit='LENGTH')
+    axis_mode: bpy.props.EnumProperty(name="Ejes", items=[
+        ('UNIFORME', "Uniforme", ""), ('X', "X", ""), ('Y', "Y", ""), ('Z', "Z", ""),
+        ('XY', "XY", ""), ('XZ', "XZ", ""), ('YZ', "YZ", ""), ('CUSTOM', "Dirección", ""),
+    ], options={'SKIP_SAVE'})
+    direction: bpy.props.FloatVectorProperty(name="Dirección mundial", default=(1., 0., 0.), options={'SKIP_SAVE'})
+
+    operation_source: bpy.props.StringProperty(options={'HIDDEN', 'SKIP_SAVE'})
+    factor: bpy.props.FloatProperty(name="Factor", default=1., precision=4, options={'SKIP_SAVE'})
+
+    def execute(self, context):
+        if not math.isfinite(self.factor) or abs(self.factor) < 1e-4:
+            return {'CANCELLED'}
+        return replay_transform(self, context)
+
+    def draw(self, context):
+        self.layout.prop(self, "factor")
+        self.layout.prop(self, "axis_mode")
+        if self.axis_mode == "CUSTOM":
+            self.layout.prop(self, "direction")
+        self.layout.prop(self, "pivot")
+
+    def _replay(self, context, params):
+        self.pivot_world = Vector(self.pivot)
+        self.custom_dir_world = Vector(self.direction) if self.axis_mode == "CUSTOM" else None
+        if (not all(map(math.isfinite, (*self.pivot, *self.direction)))
+                or (self.custom_dir_world is not None and self.custom_dir_world.length < 1e-7)):
+            raise ValueError("Dirección o pivote de escala no válido")
+        if not self._commit_scale(context, self.factor):
+            raise ValueError("No se pudo aplicar la escala")
 
     def _restore_original_state(self, context):
         if getattr(self, "element_mode", False):
@@ -159,8 +192,12 @@ class SKETCH_OT_scale_selection(bpy.types.Operator):
             )
 
     def _commit_scale(self, context, factor: float) -> bool:
-        if abs(factor) < 1e-4:
+        if not math.isfinite(factor) or abs(factor) < 1e-4:
             return False
+        self.factor = factor
+        self.pivot = self.pivot_world
+        if self.custom_dir_world is not None:
+            self.direction = self.custom_dir_world
         if self.element_mode:
             s_xyz, c_loc = self._build_scale_vectors(factor)
             piv_loc = self.orig_matrix.inverted_safe() @ self.pivot_world
@@ -250,16 +287,14 @@ class SKETCH_OT_scale_selection(bpy.types.Operator):
             self.report({'INFO'}, "Selecciona caras, aristas o un Subgrupo primero para Escalar (S)")
             return {'CANCELLED'}
 
+        if not self.element_mode and is_sketch_group_locked(target):
+            self.report({'WARNING'}, "El grupo está bloqueado")
+            return {'CANCELLED'}
         self.target_obj = target
+        self.operation_source = capture_transform(target, self.element_mode, self.auto_selected_temp, operator=self)
         self.orig_matrix = get_effective_world_matrix(target)
 
         if self.element_mode:
-            self.orig_blob = bytes(KERNEL.serialize_context(self.ctx_id))
-            self.orig_rev = int(KERNEL.context_revision(self.ctx_id) or 1)
-            sf, se = KERNEL.get_selection_snapshot(self.ctx_id)
-            self.orig_sel_faces = list(sf)
-            self.orig_sel_edges = list(se)
-            self.orig_sel_verts = list(KERNEL.get_selected_vertices(self.ctx_id))
             cent = KERNEL.selection_centroid(self.ctx_id)
             self.pivot_world = self.orig_matrix @ Vector(cent if cent is not None else (0.0, 0.0, 0.0))
         else:
@@ -560,6 +595,31 @@ class SKETCH_OT_scale_cage(bpy.types.Operator):
     bl_label = "Sketch Scale Cage (27 Grips)"
     bl_options = {'REGISTER', 'UNDO'}
 
+
+    center_pivot: bpy.props.BoolProperty(name="Desde el centro", options={'SKIP_SAVE'})
+    shift_held: bpy.props.BoolProperty(name="Escala uniforme", options={'SKIP_SAVE'})
+
+    operation_source: bpy.props.StringProperty(options={'HIDDEN', 'SKIP_SAVE'})
+    factor: bpy.props.FloatProperty(name="Factor", default=1., precision=4, options={'SKIP_SAVE'})
+
+    def execute(self, context):
+        if not math.isfinite(self.factor) or abs(self.factor) < 1e-4:
+            return {'CANCELLED'}
+        return replay_transform(self, context)
+
+    def draw(self, context):
+        if self.operation_source:
+            self.layout.prop(self, "factor")
+            self.layout.prop(self, "center_pivot")
+            self.layout.prop(self, "shift_held")
+
+    def _replay(self, context, params):
+        self.center_loc = Vector(params["center"])
+        self.half_loc = Vector(params["half"])
+        self.grip_code = tuple(params["grip"])
+        if not self._commit_cage_scale(context, self.factor):
+            raise ValueError("No se pudo aplicar la escala de la jaula")
+
     def _restore_original_state(self, context):
         if self.element_mode:
             if self.element_modified:
@@ -724,8 +784,9 @@ class SKETCH_OT_scale_cage(bpy.types.Operator):
             )
 
     def _commit_cage_scale(self, context, factor: float) -> bool:
-        if abs(factor) < 1e-4:
+        if not math.isfinite(factor) or abs(factor) < 1e-4:
             return False
+        self.factor = factor
         piv_loc, _ = self._pivot_and_grip_local(self.center_pivot)
         s_xyz = self._build_grip_scale_xyz(factor, self.shift_held)
 
@@ -840,13 +901,11 @@ class SKETCH_OT_scale_cage(bpy.types.Operator):
             # Seleccionar temporalmente todas las aristas/caras del grupo abierto
             KERNEL.select_all(self.ctx_id, True)
 
-        self.orig_blob = bytes(KERNEL.serialize_context(self.ctx_id))
-        self.orig_rev = int(KERNEL.context_revision(self.ctx_id) or 1)
-        sf, se = KERNEL.get_selection_snapshot(self.ctx_id)
-        self.orig_sel_faces = list(sf)
-        self.orig_sel_edges = list(se)
-        self.orig_sel_verts = list(KERNEL.get_selected_vertices(self.ctx_id))
 
+        self.operation_source = capture_transform(
+            target_obj, self.element_mode, self.auto_selected_temp, operator=self,
+            center=list(self.center_loc), half=list(self.half_loc), grip=list(self.grip_code),
+        )
         self.center_pivot = bool(event.ctrl)
         self.shift_held = bool(event.shift)
         self.current_factor = 1.0

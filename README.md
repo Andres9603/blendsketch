@@ -2,11 +2,22 @@
 
 Motor de modelado topológico no-manifold estilo SketchUp integrado como extensión nativa para Blender, con núcleo geométrico en **Rust (`f64` + PyO3 `abi3-py311`)** y puente de alto rendimiento con `foreach_set` hacia **Blender**.
 
+## Fase I · v1.9.1 — Reajustar transformaciones con F9
+
+Dentro del grupo, confirma la herramienta y pulsa **F9** antes de iniciar otra operación. Si estás creando una serie, termina también el paso de copias con Enter. Mantén activo el deshacer global de Blender.
+
+- **Mover (G o M)** permite editar el desplazamiento X, Y y Z en coordenadas mundiales. Al mover un vértice aislado bajo el cursor se conserva la restricción de movimiento sin copia.
+- **Rotar (R o Q)** permite editar el ángulo, el eje y el pivote mundial. Para girar en planta usa el eje (0, 0, 1).
+- **Copiar** en Mover y Rotar permite cambiar la cantidad y la distribución. Con un desplazamiento de 6 m y tres copias, Multiplicar crea copias a 6, 12 y 18 m. Dividir las coloca a 2, 4 y 6 m. El original se conserva. Las copias de subgrupos comparten las mallas.
+- **Escalar (S)** permite cambiar factor, ejes, dirección personalizada y pivote. En la **jaula (Shift+S)** se conserva el tirador elegido y puedes ajustar el factor, escalar desde el centro o forzar escala uniforme.
+
+Cada cambio parte del estado anterior a la operación. Ajustar el factor de 2 a 3 deja la selección al triple del tamaño original. Ctrl+Z deshace el conjunto. Si cambió la geometría de partida o el grupo ya no está en el mismo nivel, se cancela el reajuste.
+
 ## Fase I · v1.9.0
 
 - **Historial de selección.** Con el deshacer global de Blender activo, Ctrl+Z y Ctrl+Shift+Z recuperan la selección CAD y el nivel de edición. Puedes deshacer una deselección o volver al grupo del que acabas de salir. Al abrir un archivo se inicia una sesión de edición nueva.
 - **Ajustar última operación.** Tras confirmar Push/Pull o Equidistancia (Offset), abre el panel inferior izquierdo o pulsa F9 antes de realizar otra operación. Modifica la distancia. En Push/Pull por Normales también puedes cambiar Espesor uniforme (Offset Even) sobre las caras originales sin volver a seleccionarlas. Para ver el efecto prueba dos caras perpendiculares de un cubo.
-- El ajuste recalcula desde la geometría previa. Pasar de 1 m a 2 m y luego a 3 m da una extrusión final de 3 m. Si el grupo o el estado de partida ya no coincide, la repetición se cancela. Esta versión cubre los cuatro modos de Push/Pull y Offset. Las demás herramientas se revisarán por separado.
+- El ajuste recalcula desde la geometría previa. Pasar de 1 m a 2 m y luego a 3 m da una extrusión final de 3 m. Si el grupo o el estado de partida ya no coincide, la repetición se cancela. Esta versión cubre los cuatro modos de Push/Pull y Offset. Las transformaciones se incorporaron en v1.9.1.
 
 ## Fase I · v1.8.2
 
@@ -61,7 +72,7 @@ Abre un grupo con doble clic y entra en **N → BlendSketch → Entity Info**.
 blendSketch/
 ├── build.ps1                    # Compila Rust (release), corre tests y genera el .zip
 ├── dist/
-│   └── sketch_mode_core-1.9.0.zip
+│   └── sketch_mode_core-1.9.1.zip
 ├── rust_core/
 │   ├── Cargo.toml
 │   └── src/
@@ -77,13 +88,14 @@ blendSketch/
 │       ├── operations.rs        # Push/Pull XOR, Follow Me (Sígueme 3D/Revolución/XOR), Círculo, Rotar y Offset
 │       └── selection.rs         # Selección Sketch (clic, caja ventana/cruce, triple clic, Supr y Ctrl+G)
 └── blender_addon/
-    ├── blender_manifest.toml    # Manifiesto oficial Blender Extensions (v1.9.0)
+    ├── blender_manifest.toml    # Manifiesto oficial Blender Extensions (v1.9.1)
     ├── __init__.py              # Registro de las 22 herramientas en barra T, panel N, operadores y handlers
     ├── annotations.py           # Rótulos y etiquetas de dos clics
     ├── exchange.py              # Selectores de importación y exportación
     ├── pages.py                 # Páginas y visibilidad por tag
     ├── entity_info.py           # Inspector, VCB del bisel y edición individual de cotas
     ├── edit_history.py          # Datos originales de la operación y comprobaciones para F9
+    ├── transform_history.py     # Reajuste de geometría y subgrupos vinculados con F9
     ├── hierarchy.py             # Organización 100% en SketchGroups, cambio automático de modo y foreach_set
     ├── shortcuts.py             # Atajos estilo SketchUp exclusivos dentro de Grupos + Panel N personalizable
     ├── modal_tools.py           # Compatibilidad con los nombres públicos anteriores
@@ -120,7 +132,7 @@ El script abre Blender 5.2 con un perfil temporal sin conexión, instala el ZIP 
 
 1. Abre **Blender 5.2** → `Edit` → `Preferences` → `Get Extensions` (o `Add-ons`).
 2. Haz clic en la flecha superior derecha (`▾`) → **Install from Disk...**
-3. Selecciona `dist\sketch_mode_core-1.9.0.zip`.
+3. Selecciona `dist\sketch_mode_core-1.9.1.zip`.
 4. Al crear cualquier elemento (o desde la pestaña lateral `N` → **BlendSketch** → *Nuevo Grupo Sketch*), se crea y abre automáticamente dentro de un **`SketchGroup`**, activando los atajos personalizables estilo SketchUp (`Espacio` Seleccionar, `M` Mover, `L` Línea, `B` Rectángulo, `P` Push/Pull, `F` Sígueme, `O` Offset, `X` Eliminar, `Esc` Salir) únicamente mientras estás dentro del grupo.
 
 ## Hoja de Ruta
