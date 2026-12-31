@@ -1056,26 +1056,68 @@ def _draw_move_preview(region, sources, delta, color):
                 batch.draw(shader)
 
 
+def control_visibility_test(context, obj):
+    """Visibility along the local point's ray up to the viewport near plane."""
+    if _is_viewport_xray_active(context):
+        return None
+    rv = context.region_data
+    inv = rv.view_matrix.inverted_safe()
+    eye = inv.translation
+    toward_eye = inv.to_3x3().col[2].normalized()
+    near = rv.window_matrix.inverted_safe() @ Vector((0., 0., -1., 1.))
+    near_z = near.z / near.w
+    world = get_effective_world_matrix(obj)
+    depsgraph = context.evaluated_depsgraph_get()
+    scene = context.scene
+
+    def visible(point):
+        target = world @ Vector(point)
+        delta = eye - target
+        depth = delta.dot(toward_eye)
+        if depth + near_z <= 0.:
+            return False
+        direction = delta.normalized() if rv.is_perspective else toward_eye
+        limit = (depth + near_z) / max(1e-8, direction.dot(toward_eye))
+        # Start just above the actual vertex to avoid hitting its incident faces.
+        eps = max(2e-6, max(map(abs, target)) * 3e-7)
+        if limit <= eps:
+            return True
+        hit = scene.ray_cast(depsgraph, target + direction * eps, direction, distance=limit - eps)
+        return not hit[0]
+
+    return visible
+
+
 def _draw_control_vertices(context, obj):
     groups = KERNEL.export_control_vertices(ensure_sketch_context(obj), displayed_clip_planes(obj))
     shader = gpu.shader.from_builtin('UNIFORM_COLOR')
     ui = context.preferences.system.ui_scale
     depth = gpu.state.depth_test_get()
+    mask = gpu.state.depth_mask_get()
+    xray = _is_viewport_xray_active(context)
+    world = get_effective_world_matrix(obj)
+    # The offscreen renderer can present color without Blender's depth buffer.
+    test = control_visibility_test(context, obj) if _is_sketch_engine_viewport(context) else None
+    if not xray:
+        world = _compute_depth_bias_world(context.region_data, 0.99998, 0.00002) @ world
     try:
-        gpu.state.depth_test_set('NONE')
+        gpu.state.depth_mask_set(False)
+        gpu.state.depth_test_set('NONE' if xray else 'LESS_EQUAL')
         with gpu.matrix.push_pop():
-            gpu.matrix.multiply_matrix(get_effective_world_matrix(obj))
-            for points, color, size in zip(groups, ((0.1, 0.84, 1., 1.), (1., 0.54, 0.04, 1.)), (6., 9.)):
+            gpu.matrix.multiply_matrix(world)
+            for points, color, size in zip(groups, ((0.035, 0.035, 0.035, 1.), (1., 0.38, 0.045, 1.)), (3., 5.)):
+                if test is not None:
+                    points = [p for p in points if test(p)]
                 if not points:
                     continue
                 batch = batch_for_shader(shader, 'POINTS', {"pos": points})
                 shader.bind()
-                for width, tint in ((size + 3., (0.02, 0.04, 0.08, 1.)), (size, color)):
-                    gpu.state.point_size_set(width * ui)
-                    shader.uniform_float("color", tint)
-                    batch.draw(shader)
+                gpu.state.point_size_set(size * ui)
+                shader.uniform_float("color", color)
+                batch.draw(shader)
     finally:
         gpu.state.point_size_set(1.)
+        gpu.state.depth_mask_set(mask)
         gpu.state.depth_test_set(depth)
 
 

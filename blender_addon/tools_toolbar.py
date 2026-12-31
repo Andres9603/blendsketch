@@ -972,7 +972,7 @@ class SKETCH_TOOL_bevel(bpy.types.WorkSpaceTool):
     bl_context_mode = 'OBJECT'
     bl_idname = "sketch_mode.bevel_tool"
     bl_label = "Bevel"
-    bl_description = "Clic en una arista · Mueve horizontalmente para ajustar el ancho · Rueda para segmentos · Clic o Enter para aplicar"
+    bl_description = "Clic en una arista · Mueve horizontalmente para ajustar el ancho · Tab o rueda para segmentos · Shift+Tab para ancho · Clic o Enter para aplicar"
     bl_icon = "ops.mesh.bevel"
     bl_cursor = 'CROSSHAIR'
     bl_widget = "VIEW3D_GGT_sketch_snap_hover"

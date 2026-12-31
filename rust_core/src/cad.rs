@@ -423,7 +423,7 @@ pub fn bevel(
             if preview {
                 continue;
             }
-            let flag = if n > 1 {
+            let flag = if i > 0 && i < n {
                 edge_flags::SOFT
             } else {
                 edge_flags::HARD
@@ -653,7 +653,7 @@ mod tests {
                     .values()
                     .filter(|e| e.flags & edge_flags::SOFT != 0)
                     .count(),
-                if n == 1 { 0 } else { n + 1 }
+                n - 1
             );
             assert_eq!(g.face_materials.len(), n + 1);
         }

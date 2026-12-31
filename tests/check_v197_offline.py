@@ -43,7 +43,7 @@ target = lambda ctx: (obj, cid)
 get_active_sketch_tool_id = lambda ctx: "BEVEL"
 set_overlay_cursor = lambda *a, **kw: None
 OVERLAY_STATE = NS(extra_3d_batches=[True], track_measurement=lambda ctx, event: None)
-op = NS(size=.05, segments=1, last_x=10, units_per_pixel=.001, owner_tool="BEVEL", buf="",
+op = NS(edit_segments=False, size_locked=False, input_error="", pending_size=.081, pending_segments=6, size=.05, segments=1, last_x=10, units_per_pixel=.001, owner_tool="BEVEL", buf="",
         token=(1,cid,kernel.context_revision(cid),kernel.get_selection_snapshot(cid)),
         poll=lambda ctx: True, cancel=lambda ctx: None, _preview=lambda ctx: None,
         execute=lambda ctx: {"FINISHED"})

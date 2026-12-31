@@ -23,6 +23,7 @@ from ..viewport_overlay import (
     OVERLAY_STATE,
     _build_box_corners_world,
     _is_viewport_xray_active,
+    control_visibility_test,
     build_dashed_3d_segments,
     set_overlay_cursor,
 )
@@ -59,6 +60,7 @@ class SKETCH_OT_select(bpy.types.Operator):
         KERNEL.select_control_vertices(
             cid, vp, _mat4_to_cols_array(get_effective_world_matrix(obj)), size,
             a, b, radius, mode, displayed_clip_planes(obj),
+            None if mode in {'ALL', 'NONE', 'INVERT'} else control_visibility_test(context, obj),
         )
         for other in list(context.selected_objects):
             if other != obj:

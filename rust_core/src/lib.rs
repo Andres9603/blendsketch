@@ -1590,17 +1590,23 @@ impl SketchKernel {
         groups
     }
 
+    #[pyo3(signature = (ctx_id, view_proj, model_matrix, viewport, min_px, max_px, radius, mode, clip_planes, visible=None))]
     fn select_control_vertices(
         &mut self, ctx_id: u64, view_proj: [f64; 16], model_matrix: [f64; 16],
         viewport: [f64; 2], min_px: [f64; 2], max_px: [f64; 2], radius: f64,
         mode: &str, clip_planes: Vec<([f64; 3], [f64; 3])>,
-    ) -> usize {
-        let Some(entry) = self.contexts.get_mut(&ctx_id) else { return 0; };
+        visible: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<usize> {
+        let Some(entry) = self.contexts.get_mut(&ctx_id) else { return Ok(0); };
         selection::select_controls(
             &entry.graph, &mut entry.selection,
             DMat4::from_cols_array(&view_proj) * DMat4::from_cols_array(&model_matrix),
             DVec2::from_array(viewport), DVec2::from_array(min_px), DVec2::from_array(max_px),
             radius, mode, &mesher::normalized_planes(&clip_planes),
+            |p| match visible {
+                Some(test) => test.call1((p.to_array(),))?.extract::<bool>(),
+                None => Ok(true),
+            },
         )
     }
 

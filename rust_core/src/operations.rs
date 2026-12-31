@@ -2207,10 +2207,15 @@ pub fn compute_selection_offset_polylines(
     let (basis, chains) = resolve_selection_chains(graph, sel)?;
     let cursor_2d = basis.to_2d(cursor_local);
 
-    // Calcular distancia mínima del cursor a todas las cadenas seleccionadas
+    // A single inside/outside decision applies to every selected ring, even
+    // across a shared edge. Open paths still use their local tangent.
+    let mut inside_closed = false;
     let mut global_min_dist = f64::INFINITY;
     for (vids, is_closed) in &chains {
         let pts2: Vec<DVec2> = vids.iter().map(|v| basis.to_2d(graph.vertices[v])).collect();
+        if *is_closed && point_in_ring_2d(cursor_2d, &pts2) {
+            inside_closed = true;
+        }
         let seg_count = if *is_closed { pts2.len() } else { pts2.len().saturating_sub(1) };
         for i in 0..seg_count {
             let a = pts2[i];
@@ -2238,13 +2243,19 @@ pub fn compute_selection_offset_polylines(
         1.0
     };
 
+    let closed_distance = if inside_closed { -abs_dist } else { abs_dist } * flip_sign;
     let mut out_polylines: Vec<(Vec<DVec3>, bool)> = Vec::new();
 
     for (vids, is_closed) in chains {
         let raw_2d: Vec<DVec2> = vids.iter().map(|v| basis.to_2d(graph.vertices[v])).collect();
         if is_closed {
-            for pts3 in offset_closed_rings_2d(&basis, &raw_2d, cursor_2d, abs_dist, flip_sign) {
-                out_polylines.push((pts3, true));
+            let rings = clean_closed_offset_rings_2d(&raw_2d, closed_distance);
+            // Reject the full operation if a narrow contour collapses.
+            if rings.is_empty() {
+                return None;
+            }
+            for ring in rings {
+                out_polylines.push((ring.into_iter().map(|p| basis.to_3d(p)).collect(), true));
             }
         } else if let Some(pts3) = offset_open_chain_2d(&basis, &raw_2d, cursor_2d, abs_dist, flip_sign) {
             out_polylines.push((pts3, false));
@@ -2256,36 +2267,6 @@ pub fn compute_selection_offset_polylines(
     } else {
         Some((out_polylines, abs_dist))
     }
-}
-
-fn offset_closed_rings_2d(
-    basis: &PlaneBasis,
-    raw_2d: &[DVec2],
-    cursor_2d: DVec2,
-    abs_dist: f64,
-    flip_sign: f64,
-) -> Vec<Vec<DVec3>> {
-    if raw_2d.len() < 3 {
-        return Vec::new();
-    }
-    let mut pts = raw_2d.to_vec();
-    let mut area2 = 0.0;
-    for i in 0..pts.len() {
-        let a = pts[i];
-        let b = pts[(i + 1) % pts.len()];
-        area2 += a.x * b.y - b.x * a.y;
-    }
-    if area2 < 0.0 {
-        pts.reverse();
-    }
-
-    let inside = point_in_ring_2d(cursor_2d, &pts);
-    let signed_d = (if inside { -abs_dist } else { abs_dist }) * flip_sign;
-
-    clean_closed_offset_rings_2d(&pts, signed_d)
-        .into_iter()
-        .map(|ring2| ring2.into_iter().map(|p2| basis.to_3d(p2)).collect())
-        .collect()
 }
 
 fn offset_open_chain_2d(
@@ -5997,6 +5978,33 @@ mod tests {
         assert!(is_semi);
         assert!((radius - 1.0).abs() < 1e-9);
         assert_eq!(arc_pts.len(), 13);
+    }
+
+    #[test]
+    fn selection_insets_share_direction_and_reject_partial_collapse() {
+        let mut g = TopologicalGraph::new();
+        for (x, side) in [(0., 2.), (2., 2.), (6., 1.)] {
+            let p = DVec3::X * x;
+            add_sticky_polyline(&mut g, &[p, p + DVec3::X * side,
+                p + (DVec3::X + DVec3::Y) * side, p + DVec3::Y * side], true, true);
+        }
+        assert_eq!(g.faces.len(), 3);
+        let mut sel = SelectionSet::default();
+        sel.faces.extend(g.faces.keys().copied());
+        let run = |x, dist| compute_selection_offset_polylines(&g, &sel, DVec3::new(x, 0.5, 0.), dist);
+        for (x, dist, delta) in [(1.8, None, -0.4), (2.2, None, -0.4),
+                (6.5, Some(0.1), -0.2), (-0.2, None, 0.4), (0.2, Some(-0.1), 0.2)] {
+            let (loops, _) = run(x, dist).unwrap();
+            assert_eq!(loops.len(), 3);
+            for (pts, closed) in loops {
+                assert!(closed);
+                let side = if pts[0].x > 5.0 { 1.0 } else { 2.0 };
+                let hi = pts.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max);
+                let lo = pts.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
+                assert!((hi - lo - side - delta).abs() < 1e-6);
+            }
+        }
+        assert!(run(0.3, Some(0.6)).is_none());
     }
 
     #[test]

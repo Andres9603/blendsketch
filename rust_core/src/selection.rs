@@ -417,11 +417,12 @@ pub(crate) fn control_vertices<'a>(
     })
 }
 
-// The control net is drawn through faces. Resolve coincident handles by depth.
-pub(crate) fn select_controls(
+// Only ray-test projected candidates. Global selection commands stay topological.
+pub(crate) fn select_controls<E>(
     graph: &TopologicalGraph, sel: &mut SelectionSet, mvp: DMat4, viewport: DVec2,
     a: DVec2, b: DVec2, radius: f64, mode: &str, planes: &[(DVec3, DVec3)],
-) -> usize {
+    visible: impl Fn(DVec3) -> Result<bool, E>,
+) -> Result<usize, E> {
     let mut ids = BTreeSet::new();
     let mut nearest = None;
     let (lo, hi) = (a.min(b), a.max(b));
@@ -438,10 +439,10 @@ pub(crate) fn select_controls(
         if radius > 0.0 {
             let d = (px - a).length_squared();
             let hit = (d, clip.z / clip.w, id);
-            if d <= radius * radius && nearest.map_or(true, |prev| hit < prev) {
+            if d <= radius * radius && nearest.map_or(true, |prev| hit < prev) && visible(p)? {
                 nearest = Some(hit);
             }
-        } else if px.cmpge(lo).all() && px.cmple(hi).all() {
+        } else if px.cmpge(lo).all() && px.cmple(hi).all() && visible(p)? {
             ids.insert(id);
         }
     }
@@ -449,7 +450,7 @@ pub(crate) fn select_controls(
     sel.faces.clear();
     sel.edges.clear();
     apply_set_modification(sel, BTreeSet::new(), BTreeSet::new(), ids, mode);
-    sel.vertices.len()
+    Ok(sel.vertices.len())
 }
 
 fn apply_set_modification(
@@ -1714,7 +1715,7 @@ mod control_tests {
         let mut sel = SelectionSet::default();
         let pick = |s: &mut SelectionSet, planes: &[(DVec3, DVec3)], radius| {
             select_controls(&g, s, DMat4::IDENTITY, DVec2::splat(100.), DVec2::splat(50.),
-                            DVec2::splat(51.), radius, "REPLACE", planes)
+                            DVec2::splat(51.), radius, "REPLACE", planes, |_| Ok::<_, ()>(true)).unwrap()
         };
         assert_eq!(pick(&mut sel, &[], 9.), 1);
         assert_eq!(g.vertices[sel.vertices.first().unwrap()], -DVec3::Z);

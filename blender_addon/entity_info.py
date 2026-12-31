@@ -176,24 +176,46 @@ class SKETCH_OT_bevel_edges(EditOnly, bpy.types.Operator):
 
     def _preview(self, context):
         obj, cid = target(context)
-        value = parse_vcb_length_meters(self.buf) if self.buf else self.size
-        OVERLAY_STATE.measure_error = ""
-        if self.buf and (not value or not math.isfinite(value) or value <= 0):
-            OVERLAY_STATE.measure_error = "Usa de 1 a 64 segmentos" if self.buf.endswith("s") else "Revisa el bisel"
-        label = "Radio" if self.segments > 1 else "Ancho"
-        OVERLAY_STATE.measurement = (label, f"{self.size:.5g} m · {self.segments} seg.")
+        value = self.size
+        segments = self.segments
+        error = ""
+        if self.buf:
+            if self.edit_segments:
+                if self.buf.isdigit() and 1 <= int(self.buf) <= 64:
+                    segments = int(self.buf)
+                else:
+                    error = "Usa de 1 a 64 segmentos"
+            else:
+                value = parse_vcb_length_meters(self.buf)
+                if not value or not math.isfinite(value) or value <= 0:
+                    error = "Usa de 1 a 64 segmentos" if self.buf.endswith("s") else "Revisa el bisel"
+        self.pending_size, self.pending_segments = value, segments
+        self.input_error = error
+        OVERLAY_STATE.measure_error = error
+        label = "Radio" if segments > 1 else "Ancho"
+        field = "Segmentos" if self.edit_segments else label
+        amount = f"{value or self.size:.5g} m"
+        count = str(segments)
+        OVERLAY_STATE.measurement = (field, f"{amount} · {count} seg.")
+        OVERLAY_STATE.typed_prompt = field
         OVERLAY_STATE.typed_buffer = self.buf
-        msg = (f"{label} {self.buf or f'{self.size:.5g} m'} · {self.segments} segmentos  |  "
-               "← → Tamaño · Shift Precisión · Rueda o 6s Segmentos · Clic/Enter Aplicar · Esc Cancelar")
+        if self.edit_segments:
+            count = f"[{self.buf or count}]"
+        else:
+            amount = f"[{self.buf or amount}]"
+        msg = (f"{label} {amount} · Segmentos {count}  |  "
+               "Tab Segmentos · Shift+Tab Ancho · Rueda o 6s · Enter Aplicar · Esc Cancelar")
+        if error:
+            msg = f"{field} [{self.buf}] · {error} · Retroceso para corregir"
         OVERLAY_STATE.extra_3d_batches = []
-        if value and math.isfinite(value) and value > 0:
+        if not error:
             try:
-                lines = h.KERNEL.bevel_edges(cid, matrix(obj), value, self.segments, True)
+                lines = h.KERNEL.bevel_edges(cid, matrix(obj), value, segments, True)
                 world = h.get_effective_world_matrix(obj)
                 OVERLAY_STATE.extra_3d_batches = [([world @ Vector(p) for p in lines], (.04, .66, 1., 1.), 2.5)]
             except ValueError as exc:
                 OVERLAY_STATE.measure_error = "Bisel no válido"
-                msg = f"{label} {value:.5g} m · {self.segments}s  |  {exc}  |  ← Reduce · Esc Cancela"
+                msg = f"{label} {amount} · Segmentos {count}  |  {exc}  |  Tab · Shift+Tab · Esc"
         context.area.header_text_set(msg)
         context.area.tag_redraw()
 
@@ -224,6 +246,8 @@ class SKETCH_OT_bevel_edges(EditOnly, bpy.types.Operator):
         self.operation_source = source(obj, cid, picked=self.previous is not None)
         self.token = (obj.as_pointer(), cid, h.KERNEL.context_revision(cid), h.KERNEL.get_selection_snapshot(cid))
         self.buf = ""
+        self.edit_segments = False
+        self.size_locked = False
         OVERLAY_STATE.clear()
         OVERLAY_STATE.modal_active = True
         OVERLAY_STATE.track_measurement(context, event)
@@ -264,11 +288,24 @@ class SKETCH_OT_bevel_edges(EditOnly, bpy.types.Operator):
             dx = event.mouse_x - self.last_x
             self.last_x = event.mouse_x
             set_overlay_cursor(context, event.mouse_region_x, event.mouse_region_y, tool_key="BEVEL")
-            if self.buf or dx == 0:
+            if self.buf or self.edit_segments or self.size_locked or dx == 0:
                 context.area.tag_redraw()
                 return {'RUNNING_MODAL'}
             self.size = bevel_step(self.size, dx, self.units_per_pixel, event.shift)
+        elif event.type == 'TAB':
+            if self.input_error or self.edit_segments == (not event.shift):
+                return {'RUNNING_MODAL'}
+            if not self.edit_segments:
+                self.size_locked = self.size_locked or bool(self.buf)
+            self.size = self.pending_size
+            self.segments = self.pending_segments
+            self.edit_segments = not event.shift
+            self.buf = ""
+            self.last_x = event.mouse_x
         elif event.type in {'WHEELUPMOUSE', 'WHEELDOWNMOUSE'}:
+            if self.edit_segments:
+                self.segments = self.pending_segments
+                self.buf = ""
             self.segments = bevel_segments(self.segments, 1 if event.type == 'WHEELUPMOUSE' else -1)
         elif event.type == 'S' and self.buf.isdigit():
             if 1 <= int(self.buf) <= 64:
@@ -278,17 +315,19 @@ class SKETCH_OT_bevel_edges(EditOnly, bpy.types.Operator):
                 self.buf += 's' 
         elif event.type == 'BACK_SPACE':
             self.buf = self.buf[:-1]
+            if not self.buf and not self.edit_segments:
+                self.size_locked = False
         elif event.type in {'LEFTMOUSE', 'RET', 'NUMPAD_ENTER'}:
-            value = parse_vcb_length_meters(self.buf) if self.buf else self.size
-            if not value or not math.isfinite(value) or value <= 0 or not OVERLAY_STATE.extra_3d_batches:
+            if self.input_error or not OVERLAY_STATE.extra_3d_batches:
                 self.report({'WARNING'}, "Revisa la selección y la medida del bisel")
                 return {'RUNNING_MODAL'}
-            self.size = value
+            self.size = self.pending_size
+            self.segments = self.pending_segments
             result = self.execute(context)
             self.cancel(context)
             return result
         else:
-            ch = vcb_length_char_from_event(event, self.buf, False)
+            ch = vcb_length_char_from_event(event, self.buf, self.edit_segments)
             if not ch or len(self.buf) >= 40:
                 return {'RUNNING_MODAL'}
             self.buf += ch
