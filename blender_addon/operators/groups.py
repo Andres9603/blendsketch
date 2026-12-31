@@ -1,5 +1,7 @@
 """Jerarquía, componentes, visibilidad y portapapeles de grupos."""
 import bpy
+import json
+from ..construction import is_measure
 from mathutils import Vector
 
 from ..hierarchy import (
@@ -146,16 +148,37 @@ class SKETCH_OT_explode_group(bpy.types.Operator):
         dst_ctx = ensure_sketch_context(dst_obj)
 
         # Promover cualquier subgrupo hijo de `grp_obj` hacia `dst_obj` conservando su posición mundial exacta
-        child_subgroups = list(grp_obj.children)
+        child_subgroups = [child for child in grp_obj.children if not is_measure(child)]
         for child in child_subgroups:
             reparent_sketch_object_keep_world(child, dst_obj)
 
         src_ctx = ensure_sketch_context(grp_obj)
         v_cnt, e_cnt, _ = KERNEL.context_stats(src_ctx)
-        if v_cnt > 0 or e_cnt > 0:
+        if src_ctx != dst_ctx:
             rel_mat = get_effective_world_matrix(dst_obj).inverted_safe() @ get_effective_world_matrix(grp_obj)
-            KERNEL.merge_context_into(src_ctx, dst_ctx, _mat4_to_cols_array(rel_mat))
+            linear = rel_mat.to_3x3()
+            if v_cnt > 0 or e_cnt > 0:
+                KERNEL.merge_context_into(src_ctx, dst_ctx, _mat4_to_cols_array(rel_mat))
+            lines, points = KERNEL.export_guides(src_ctx)
+            for origin, direction in lines:
+                KERNEL.add_guide_line(dst_ctx, list(rel_mat @ Vector(origin)), list(linear @ Vector(direction)))
+            for pos, anchor in points:
+                KERNEL.add_guide_point(dst_ctx, list(rel_mat @ Vector(pos)),
+                                       list(rel_mat @ Vector(anchor)) if anchor is not None else None)
+            from ..entity_info import styles, STYLES
+            dims = KERNEL.export_dimensions(src_ctx)
+            labels = styles(dst_obj.data, len(KERNEL.export_dimensions(dst_ctx)))
+            for (p1, p2, offset), label in zip(dims, styles(grp_obj.data, len(dims))):
+                a, b = rel_mat @ Vector(p1), rel_mat @ Vector(p2)
+                if (b-a).length > 1e-6:
+                    KERNEL.add_dimension(dst_ctx, list(a), list(b), list(linear @ Vector(offset)))
+                    labels.append(label)
+            if labels:
+                dst_obj.data[STYLES] = json.dumps(labels)
             sync_rust_to_blender_mesh(dst_obj, dst_ctx)
+        for child in list(grp_obj.children):
+            if is_measure(child):
+                bpy.data.objects.remove(child, do_unlink=True)
 
         old_mesh = grp_obj.data
         grp_name = grp_obj.name
@@ -204,7 +227,7 @@ def _selected_group_members(context):
     parent = get_editing_context_object(context)
     selected = []
     for obj in context.selected_objects:
-        if obj == parent or is_sketch_section_plane(obj):
+        if obj == parent or is_sketch_section_plane(obj) or is_measure(obj):
             continue
         if obj.parent == parent and obj.library is None and obj.is_editable:
             selected.append(obj)
@@ -457,7 +480,10 @@ def _snapshot_group_tree_for_clipboard(grp_obj) -> dict:
         "labels": {k: grp_obj.data[k] for k in ("sketch_leaders", "sketch_dimension_styles") if k in grp_obj.data},
         "blob": bytes(KERNEL.serialize_context(int(cid))),
         "world_mat": get_effective_world_matrix(grp_obj).copy(),
-        "native_sources": [ch.name for ch in grp_obj.children if not is_sketch_group(ch) and not is_sketch_section_plane(ch)],
+        "native_sources": [ch.name for ch in grp_obj.children if not is_sketch_group(ch) and not is_sketch_section_plane(ch) and not is_measure(ch)],
+        "sections": [(ch.name, ch.matrix_parent_inverse.copy(), ch.matrix_basis.copy(),
+                      {k: ch[k] for k in ("section_active", "section_reversed", "section_size") if k in ch})
+                     for ch in grp_obj.children if is_sketch_section_plane(ch)],
         "children": [
             _snapshot_group_tree_for_clipboard(ch)
             for ch in grp_obj.children
@@ -481,6 +507,17 @@ def _instantiate_clipboard_group_tree(context, snap: dict, parent_obj):
     set_object_world_matrix(new_grp, snap["world_mat"])
     for ch_snap in snap.get("children", []):
         _instantiate_clipboard_group_tree(context, ch_snap, new_grp)
+    for name, inverse, basis, props in snap.get("sections", []):
+        cut = bpy.data.objects.new(name, None)
+        cut.empty_display_size = .02
+        cut["is_sketch_section_plane"] = True
+        for key, value in props.items():
+            cut[key] = value
+        for col in new_grp.users_collection:
+            col.objects.link(cut)
+        cut.parent = new_grp
+        cut.matrix_parent_inverse = inverse
+        cut.matrix_basis = basis
     for name in snap.get("native_sources", []):
         source = bpy.data.objects.get(name)
         if source is not None:
@@ -511,7 +548,7 @@ class SKETCH_OT_clipboard_action(bpy.types.Operator):
 
         if self.action in ('COPY', 'CUT'):
             if is_cut and any(
-                not is_sketch_group(ch) and not is_sketch_section_plane(ch)
+                not is_sketch_group(ch) and not is_sketch_section_plane(ch) and not is_measure(ch)
                 for grp in context.selected_objects if is_sketch_group(grp) and grp != edit_obj and grp.parent == edit_obj
                 for node in iter_sketch_group_subtree(grp) for ch in node.children
             ):

@@ -1109,6 +1109,10 @@ def _bind_all_slots_into_keymap(km):
         key, ctrl, shift, alt, enabled = get_shortcut_binding(slot_id)
         if not enabled or not key or key == "NONE":
             continue
+        if km.name == tool_keymap_name("Section Plane") and not (ctrl or shift or alt) and key in {
+            "X", "Y", "Z", "RIGHT_ARROW", "LEFT_ARROW", "UP_ARROW"
+        }:
+            continue
         # An immediate selection action must run as a top-level Blender operator.
         # Calling it inside the generic dispatcher suppresses its native Undo push.
         spec = SHORTCUT_SPEC_MAP[slot_id]

@@ -645,18 +645,22 @@ def _draw_all_sketch_cad_edges_and_selections(context, edit_obj):
             # 0. Recolectar Líneas Guía infinitas y Puntos Guía constructivos
             if draw_guides:
                 g_lines, g_pts = KERNEL.export_guides(ctx_id)
-                for orig_loc, dir_loc in g_lines:
+                from .construction import selected_guides
+                selected = selected_guides(context, obj, (g_lines, g_pts)) if obj == edit_obj else set()
+                for idx, (orig_loc, dir_loc) in enumerate(g_lines):
                     go_w = obj_world @ Vector(orig_loc)
                     gd_w = (obj_world.to_3x3() @ Vector(dir_loc)).normalized()
                     if gd_w.length > 0.5:
                         s_center = (view_target - go_w).dot(gd_w)
                         c_pt = go_w + gd_w * s_center
-                        guide_dashes_world.extend(
-                            build_dashed_3d_segments(c_pt - gd_w * 35.0, c_pt + gd_w * 35.0, dash_len=0.16, gap_len=0.11)
-                        )
-                for pos_loc, anc_loc in g_pts:
+                        dashes = build_dashed_3d_segments(c_pt - gd_w * 35.0, c_pt + gd_w * 35.0, dash_len=0.16, gap_len=0.11)
+                        if (0, idx) in selected:
+                            _draw_world_line_batch(line_shader, use_poly, region, dashes, (1., .52, .08, 1.), 2.4, sel_bias)
+                        else:
+                            guide_dashes_world.extend(dashes)
+                for idx, (pos_loc, anc_loc) in enumerate(g_pts):
                     pw = obj_world @ Vector(pos_loc)
-                    _FRAME_GUIDE_POINTS_WORLD.append(pw)
+                    _FRAME_GUIDE_POINTS_WORLD.append((pw, (1., .52, .08, 1.) if (1, idx) in selected else None))
                     if anc_loc is not None:
                         aw = obj_world @ Vector(anc_loc)
                         guide_dashes_world.extend(build_dashed_3d_segments(aw, pw, dash_len=0.10, gap_len=0.08))
@@ -755,12 +759,17 @@ def _draw_all_sketch_cad_edges_and_selections(context, edit_obj):
                 dims_raw = KERNEL.export_dimensions(ctx_id)
                 if dims_raw:
                     dim_lines_w = []
-                    dim_col = (0.42, 0.45, 0.50, 0.40) if (fade_others and not is_descendant_of(obj, edit_obj)) else (0.12, 0.14, 0.18, 0.96)
-                    lbl_col = (0.65, 0.72, 0.82, 0.65) if (fade_others and not is_descendant_of(obj, edit_obj)) else (0.98, 0.94, 0.72, 1.0)
+                    dim_col = (0.42, 0.45, 0.50, 0.40) if (fade_others and not is_descendant_of(obj, edit_obj)) else (0., 0., 0., 1.)
+                    lbl_col = (0.65, 0.72, 0.82, 0.65) if (fade_others and not is_descendant_of(obj, edit_obj)) else (0., 0., 0., 1.)
                     from .entity_info import styles, dimension_label
                     labels = styles(obj.data, len(dims_raw))
                     active = obj.data.get("sketch_dimension_selected", -1) if obj == edit_obj else -1
+                    from .construction import is_measure
+                    hidden = {ch.get("sketch_measure_index") for ch in obj.children
+                              if is_measure(ch) and not ch.visible_get()}
                     for idx, (p1_l, p2_l, off_l) in enumerate(dims_raw):
+                        if idx in hidden:
+                            continue
                         p1_w = obj_world @ Vector(p1_l)
                         p2_w = obj_world @ Vector(p2_l)
                         off_w = obj_world.to_3x3() @ Vector(off_l)
@@ -901,17 +910,8 @@ def _draw_all_sketch_cad_edges_and_selections(context, edit_obj):
             for sec in view_layer.objects:
                 if not sec.visible_get() or not is_sketch_section_plane(sec):
                     continue
-                mw = get_effective_world_matrix(sec)
-                pw, nw = get_section_plane_world_ray(sec)
-                half_s = max(0.6, float(sec.get("section_size", 2.2)))
-                ux = (mw.to_3x3() @ Vector((1.0, 0.0, 0.0))).normalized()
-                vy = (mw.to_3x3() @ Vector((0.0, 1.0, 0.0))).normalized()
-                c_pts = [
-                    pw - ux * half_s - vy * half_s,
-                    pw + ux * half_s - vy * half_s,
-                    pw + ux * half_s + vy * half_s,
-                    pw - ux * half_s + vy * half_s,
-                ]
+                from .construction import section_lines
+                c_pts, sec_pairs = section_lines(sec)
                 is_act = bool(sec.get("section_active", True))
                 is_sel = sec.select_get()
                 if is_sel:
@@ -929,14 +929,7 @@ def _draw_all_sketch_cad_edges_and_selections(context, edit_obj):
                 b_sf = batch_for_shader(tri_shader, 'TRIS', {"pos": [c_pts[0], c_pts[1], c_pts[2], c_pts[0], c_pts[2], c_pts[3]]})
                 b_sf.draw(tri_shader)
 
-                sec_lines = loop_to_line_pairs(c_pts, closed=True)
-                arr_len = half_s * 0.28
-                head_l = arr_len * 0.36
-                for cp in c_pts:
-                    tip = cp + nw * arr_len
-                    sec_lines.extend([cp, tip])
-                    sec_lines.extend([tip, tip - nw * head_l + ux * (head_l * 0.55)])
-                    sec_lines.extend([tip, tip - nw * head_l - ux * (head_l * 0.55)])
+                sec_lines = [p for pair in sec_pairs for p in pair]
                 _draw_world_line_batch(
                     line_shader, use_poly, region, sec_lines, s_col, 2.6 if is_sel else 2.0, sel_bias
                 )
@@ -1987,10 +1980,11 @@ def _draw_view3d_post_pixel():
 
     gpu.state.blend_set('ALPHA')
     try:
-        for gp_w in _FRAME_GUIDE_POINTS_WORLD:
+        for entry in _FRAME_GUIDE_POINTS_WORLD:
+            gp_w, guide_color = entry if isinstance(entry, tuple) else (entry, None)
             gp2d = view3d_utils.location_3d_to_region_2d(region, rv3d, gp_w)
             if gp2d is not None:
-                _draw_2d_marker(gp2d.x, gp2d.y, "CROSS", (0.12, 0.12, 0.15, 0.90), radius=4.8)
+                _draw_2d_marker(gp2d.x, gp2d.y, "CROSS", guide_color or (0.12, 0.12, 0.15, 0.90), radius=4.8)
 
         for dim_w, dim_txt, dim_c in _FRAME_DIMENSION_LABELS:
             d2d = view3d_utils.location_3d_to_region_2d(region, rv3d, dim_w)
@@ -1999,7 +1993,7 @@ def _draw_view3d_post_pixel():
                 tx = d2d.x - 20.0
                 ty = d2d.y - 4.0
                 blf.position(0, tx + 1.0, ty - 1.0, 0.0)
-                blf.color(0, 0.04, 0.05, 0.08, 0.92)
+                blf.color(0, 0.9, 0.9, 0.9, 0.65)
                 blf.draw(0, dim_txt)
                 blf.position(0, tx, ty, 0.0)
                 blf.color(0, dim_c[0], dim_c[1], dim_c[2], dim_c[3])

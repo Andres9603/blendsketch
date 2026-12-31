@@ -2,6 +2,13 @@
 
 Motor de modelado topológico no-manifold estilo SketchUp integrado como extensión nativa para Blender, con núcleo geométrico en **Rust (`f64` + PyO3 `abi3-py311`)** y puente de alto rendimiento con `foreach_set` hacia **Blender**.
 
+## v1.10.16 · L3 · Guías, cortes y cotas (fuentes en revisión)
+
+- Las guías existentes de Tape y Protractor pertenecen al grafo del grupo. Select permite marcarlas y Supr/X eliminarlas; Clear Guides se limita al nivel activo. Las referencias de selección se verifican antes de borrar.
+- El marco de Section Plane puede seleccionarse o borrarse; X/Y/Z y las flechas →/←/↑ fijan sus ejes. Los cortes nuevos conservan la orientación al colocarlos dentro de un grupo transformado.
+- Las cotas se dibujan negras y tienen representantes derivados `SketchMeasure` en el Outliner. La geometría sigue almacenada en SKM8, no en los empties.
+- Fuentes reconstruidas sobre L2 después de perder la conexión con la copia Windows. No confundir con el ZIP de la implementación local anterior. Ver [estado de pruebas](agents/progress.md) antes de instalar.
+
 ## v1.10.15 · L2 · Offset múltiple, Bevel y vértices
 
 - **Offset con F.** Selecciona varias caras coplanares o contornos cerrados. Pon el cursor dentro de uno para contraerlos todos o fuera del conjunto para expandirlos. Una medida negativa invierte el sentido de la selección. Si la distancia elimina un contorno completo, reduce la medida. Así se evita aplicar el cambio a una parte de la selección.

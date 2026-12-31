@@ -227,7 +227,7 @@ def get_section_plane_world_ray(sec_obj) -> tuple[Vector, Vector]:
     """Devuelve `(punto_mundo, normal_semiespacio_conservado_mundo)` de un `SketchSectionPlane`."""
     mw = get_effective_world_matrix(sec_obj)
     pw = mw.translation.copy()
-    nw = (mw.to_3x3() @ Vector((0.0, 0.0, 1.0))).normalized()
+    nw = (mw.to_3x3().inverted_safe().transposed() @ Vector((0.0, 0.0, 1.0))).normalized()
     if nw.length < 0.5:
         nw = Vector((0.0, 0.0, 1.0))
     if bool(sec_obj.get("section_reversed", False)):
@@ -240,8 +240,11 @@ def _active_section_planes():
     snaps = getattr(getattr(bpy.context, "scene", None), "sketch_snaps", None)
     if not getattr(snaps, "enable_section_cuts", True):
         return []
+    scene = getattr(bpy.context, "scene", None)
+    if scene is None:
+        return []
     return [(sec.parent if is_sketch_group(sec.parent) else None, *get_section_plane_world_ray(sec))
-            for sec in bpy.data.objects if is_sketch_section_plane(sec)
+            for sec in scene.objects if is_sketch_section_plane(sec)
             and sec.get("section_active", True) and not sec.hide_get()]
 
 
@@ -494,10 +497,11 @@ def compute_hierarchy_local_bounds(obj) -> tuple[Vector, Vector] | None:
     max_pt = Vector((float('-inf'), float('-inf'), float('-inf')))
     found = False
 
+    from .construction import is_measure
     nodes = [obj]
     while nodes:
         node = nodes.pop()
-        nodes.extend(ch for ch in node.children if not is_sketch_section_plane(ch))
+        nodes.extend(ch for ch in node.children if not is_sketch_section_plane(ch) and not is_measure(ch))
         if is_sketch_object(node):
             b = KERNEL.context_bounds(ensure_sketch_context(node))
             if b is None:
@@ -575,7 +579,7 @@ def delete_sketch_group_hierarchy(root_grp):
     """Elimina recursivamente `root_grp` y todos sus subgrupos hijos."""
     nodes = [root_grp]
     for node in nodes:
-        nodes.extend(ch for ch in node.children if not is_sketch_section_plane(ch))
+        nodes.extend(node.children)
     for node in reversed(nodes):
         if node.name in bpy.data.objects:
             m = node.data
@@ -839,6 +843,8 @@ def enter_sketch_context(context, obj, preserve_sketch_tool: bool = False) -> bo
         _SAVED_BLENDER_TOOL_ID = curr_tool
 
     KERNEL.clear_all_selections()
+    from .construction import clear_selection
+    clear_selection(context)
     chain = get_group_ancestor_chain(obj)
     for grp in chain:
         ensure_sketch_context(grp)
@@ -888,6 +894,8 @@ def exit_sketch_context(context) -> bool:
     if not _EDIT_CONTEXT_STACK:
         refresh_scene_attenuation(context)
         return False
+    from .construction import clear_selection
+    clear_selection(context)
     exited_entry = _EDIT_CONTEXT_STACK.pop()
     exited_obj = _resolve_stack_entry(exited_entry)
     parent_ctx = get_editing_context_object(context)
@@ -1069,9 +1077,10 @@ def normalize_sketch_hierarchy_selection(context=None) -> bool:
         return False
 
     edit_obj = get_editing_context_object(ctx)
+    from .construction import editable_section
     selected_sketch = [
         o for o in view_layer.objects
-        if o.select_get() and o != edit_obj and (
+        if o.select_get() and o != edit_obj and not editable_section(ctx, o) and (
             is_sketch_group(o) or resolve_selectable_child_group(o, edit_obj) is not None
         )
     ]
@@ -1333,6 +1342,8 @@ def link_group_data(context):
                     del obj[key]
             if ensure_sketch_context(obj) != cid:
                 raise RuntimeError("La malla y los datos CAD no coinciden")
+            from .construction import sync_measures
+            sync_measures(obj, KERNEL.export_dimensions(cid))
         context.view_layer.update()
         refresh_scene_attenuation(context)
         save_edit_history(context)
@@ -1353,6 +1364,7 @@ def copy_group_tree(context, source, world_matrix, *, linked=False):
     data_map = {}
     created = []
 
+    from .construction import is_measure
     def duplicate(src, parent):
         obj = src.copy()
         created.append(obj)
@@ -1382,8 +1394,11 @@ def copy_group_tree(context, source, world_matrix, *, linked=False):
                         if prop in block:
                             del block[prop]
         for child in src.children:
-            if not is_sketch_section_plane(child):
+            if not is_measure(child):
                 duplicate(child, obj)
+        if is_sketch_object(src):
+            from .construction import sync_measures
+            sync_measures(obj, KERNEL.export_dimensions(ensure_sketch_context(src)))
         return obj
 
     try:
@@ -1442,8 +1457,12 @@ def make_component_instance(context, source_obj, world_matrix=None, override_par
                 override_parent=True,
                 parent_obj=inst,
             )
-        elif not is_sketch_section_plane(child):
-            clone_native_subtree(child, inst, linked=True)
+        else:
+            from .construction import is_measure
+            if not is_measure(child):
+                clone_native_subtree(child, inst, linked=True)
+    from .construction import sync_measures
+    sync_measures(inst, KERNEL.export_dimensions(ensure_sketch_context(source_obj)))
 
     if context.view_layer is not None:
         context.view_layer.update()
@@ -1567,6 +1586,9 @@ def sync_rust_to_blender_mesh(obj, ctx_id: int, update_blob: bool = True, *, loc
     if not update_blob:
         return
 
+    from .construction import sync_measures
+    dims = KERNEL.export_dimensions(ctx_id)
+    sync_measures(obj, dims)
     raw_bytes = bytes(KERNEL.serialize_context(ctx_id))
     blob_b64 = base64.b64encode(raw_bytes).decode("ascii")
     rev = KERNEL.context_revision(ctx_id) or 1
@@ -1574,13 +1596,14 @@ def sync_rust_to_blender_mesh(obj, ctx_id: int, update_blob: bool = True, *, loc
     _write_sync_metadata(obj, ctx_id, KERNEL.kernel_uid(), rev, blob_b64)
 
     # Propagar metadatos a todas las instancias vinculadas Alt+D que comparten `mesh`
-    for other_obj in bpy.data.objects:
+    for other_obj in list(bpy.data.objects):
         if other_obj != obj and other_obj.type == 'MESH' and other_obj.data == mesh:
             other_obj["is_sketch_model"] = True
             other_obj["sketch_ctx_id"] = int(ctx_id)
             other_obj["sketch_kernel_uid"] = int(KERNEL.kernel_uid())
             other_obj["sketch_rev"] = int(rev)
             other_obj["sketch_blob"] = blob_b64
+            sync_measures(other_obj, dims)
     if get_editing_context_object(bpy.context) == obj:
         save_edit_history(bpy.context)
 
@@ -1637,12 +1660,15 @@ def _on_load_post(_dummy):
     _EDIT_CONTEXT_STACK.clear()
     _SAVED_SHADING_MODES.clear()
     _TEMP_ISOLATED_HIDDEN_OBJS.clear()
-    for obj in bpy.data.objects:
+    from .construction import sync_measures, clear_selection
+    for obj in list(bpy.data.objects):
         if is_sketch_object(obj):
             try:
-                ensure_sketch_context(obj)
+                cid = ensure_sketch_context(obj)
+                sync_measures(obj, KERNEL.export_dimensions(cid))
             except Exception:
                 pass
+    clear_selection(bpy.context)
     KERNEL.clear_all_selections()
     save_edit_history()
     refresh_all_section_clipped_meshes()
@@ -1656,10 +1682,13 @@ def _on_load_post(_dummy):
 @persistent
 def _on_undo_redo_post(_dummy):
     _reset_section_cache()
-    for obj in bpy.data.objects:
+    from .construction import clear_selection, sync_measures
+    clear_selection(bpy.context)
+    for obj in list(bpy.data.objects):
         if is_sketch_object(obj):
             try:
-                ensure_sketch_context(obj, verify_blob=True)
+                cid = ensure_sketch_context(obj, verify_blob=True)
+                sync_measures(obj, KERNEL.export_dimensions(cid))
             except Exception:
                 pass
     restore_edit_history()

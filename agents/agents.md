@@ -8,7 +8,7 @@
 
 ## Estado de trabajo
 
-**Base v1.10.15 (L2).** Leer [progress.md](progress.md) y [next_steps.md](next_steps.md). Conservar la base anterior (`v1.10.14`). **Prioridad vigente: L3 en v1.10.16 y luego L4–L6 (ver [next_steps.md](next_steps.md))**, pasando los pendientes previos (QA manual, Fase 3 `37f2f359...`, Blender 4.2) para después sin eliminarlos. La integración de Fase 3 se ensayó por última vez en `v1.10.11` con la compilación `37f2f359...` de Sketch-Engine `0.5.16`; ni en `v1.10.12` ni en `v1.10.13` se tocaron `viewport_overlay.py`, `materials.py` ni `SKM8`. Ver la sección 9 de [render_engine_spec.md](render_engine_spec.md). Las 4 variantes J6/R de `tests/viewport_sections.py` se validaron en `v1.10.13` con Sketch-Engine `0.5.16` (`0B3C2BF6...`, ver sección 8 de [render_engine_spec.md](render_engine_spec.md)).
+**Base de trabajo v1.10.16 (L3 en revisión), rama `codex/v1.10.16-l3`.** Leer [progress.md](progress.md) y [next_steps.md](next_steps.md). Conservar la base anterior (`v1.10.14`). **Prioridad vigente: terminar QA de L3 en v1.10.16 y luego L4–L6 (ver [next_steps.md](next_steps.md))**, pasando los pendientes previos (QA manual, Fase 3 `37f2f359...`, Blender 4.2) para después sin eliminarlos. La integración de Fase 3 se ensayó por última vez en `v1.10.11` con la compilación `37f2f359...` de Sketch-Engine `0.5.16`; ni en `v1.10.12` ni en `v1.10.13` se tocaron `viewport_overlay.py`, `materials.py` ni `SKM8`. Ver la sección 9 de [render_engine_spec.md](render_engine_spec.md). Las 4 variantes J6/R de `tests/viewport_sections.py` se validaron en `v1.10.13` con Sketch-Engine `0.5.16` (`0B3C2BF6...`, ver sección 8 de [render_engine_spec.md](render_engine_spec.md)).
 
 Preferencias del usuario: conservar texto nativo Blender, integración de materiales PBR, Ctrl para copia independiente y Alt para instancia con Move, geometría oculta editable, Scale 0 y Bevel con scroll. Sketch-Engine es un proyecto separado; no modificar ni inspeccionar Sketch-Engine-Dev-Modificado como parte de esta fase. Cuando se requiera Blender, usar perfiles temporales y, si se abre una ventana, ubicarla en la segunda pantalla si es posible. No tocar la instalación habitual.
 
@@ -21,6 +21,13 @@ Contexto histórico: la v1.9.4 incluye I5 e I6a–I6c. F9 cubre los cuatro modos
 
 - Para el radio de Arco por Centro usar el lector de longitudes VCB. El barrido se mide en grados con signo y `Ns` cambia segmentos. Mantener el caso `50cm`, `-90` y sector en las pruebas de interfaz.
 - Para probar el ZIP sin interfaz ejecutar `python tests/run_viewport_qa.py --install-only`. Esta prueba verifica también el reinicio con el complemento activado.
+
+### v1.10.16 · L3 · Guías, cortes y cotas
+
+- El estado de publicación es de fuentes en revisión, no instalador. La copia Windows original no fue recuperada. Consultar progress.md.
+- `construction.py` concentra la selección de guías y cortes y la proyección de cotas al Outliner. Los empties son derivados del grafo, no objetos CAD ni geometría nativa que deba agruparse.
+- Probar integración real con Rust, Undo/Redo, jerarquía, copia/instancias, portapapeles y viewport antes de dar L3 por cerrada. No atribuir pruebas de la copia Windows anterior a las fuentes reconstruidas.
+- Después continuar L4 (v1.10.17). No tocar main ni Sketch-Engine.
 
 ### v1.10.15 · L2 · Offset, Bevel y vértices
 

@@ -1,11 +1,20 @@
 # BlendSketch — Registro de Progreso y Hoja de Ruta (`progress.md`)
 
-> **Versión actual empaquetada** · `sketch_mode_core-1.10.15.zip` en `dist` del proyecto distribuido. En GitHub se incluyen las fuentes para compilar.
+> **Fuentes en revisión** · v1.10.16 (L3), rama `codex/v1.10.16-l3`. Última versión empaquetada comprobada: v1.10.15.
 > **Última actualización** 2026-12-31
 
 ## Punto de continuidad
 
-La versión actual es **v1.10.15**. Usar la rama [codex/v1.10.15-l2](https://github.com/Andres9603/blendsketch/tree/codex/v1.10.15-l2). La base L1 se recuperó en `6c14217`. El cambio de código de L2 está en `e8a52fd`. El trabajo se hizo en una rama separada sin modificar `main`. Continuar con [L3 en v1.10.16](next_steps.md) y [el prompt actualizado](PROMPT_CONTINUIDAD.md).
+Se reconstruyó L3 desde el commit L2 `32101d64344435e0a12a313b2a0906dc76ad4e89` para publicar con autorización expresa. La copia local anterior de Windows quedó desconectada y no se dispone de sus archivos exactos. No se declara una release ni equivalencia byte por byte. La rama main y la rama L2 permanecen intactas.
+
+## 2026-12-31 · v1.10.16 · L3 en revisión
+
+- `construction.py`: selección de guías con identidad/huella de elemento; hit-test de puntos, líneas y marcos del corte del nivel editable. Supr/X, borrador y limpieza acotada al grupo; dibujo de selección.
+- Section Plane: bloqueo mediante X/Y/Z y flechas, sin colisión con X del mapa de herramienta; normal por inversa transpuesta, colocación con matriz parent inverse, operaciones limitadas al ámbito. Copia y portapapeles de planos; eliminación de hijos con el grupo.
+- Cotas: color negro, empties derivados SketchMeasure bajo el grupo, sincronización con malla compartida, carga, Undo/Redo y eliminación de duplicados. No modificar SKM8. Explode preserva guías, puntos y cotas con transformación de coordenadas y estilos.
+- **Validación repetida en nube:** compilación sintáctica de Python y `blender -b --factory-startup --python-exit-code 1 --python tests/test_construction_smoke.py` PASS con Blender 4.3.2 y sustituto del núcleo. Comprueba importaciones reales, los 28 tools/98 clases, creación y limpieza de empties, ámbito de cortes y selección de guías. No demuestra integración con Rust ni eventos reales de viewport.
+- **Pendiente bloqueante de release:** comparar con la copia Windows cuando vuelva a conectarse; construir con núcleo real, correr `tests/test_blender_v11016.py`, v160, las suites históricas, los cuatro checks offline, viewport de construcción (corte, guía, selector, borrador, niveles, deshacer/rehacer, copia, instancia, explode), validar el ZIP. No hay Cargo ni binario compatibile instalado en la nube; no se generó ZIP ni se modificó Sketch-Engine. Las pruebas anteriores de Windows no se atribuyen a esta reconstrucción.
+- Próximo trabajo: cerrar la QA de L3; continuar L4 v1.10.17 según next_steps.md. Conservar todas las fases posteriores.
 
 ## 2026-12-31 · v1.10.15 · L2 completada
 

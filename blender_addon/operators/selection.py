@@ -27,6 +27,7 @@ from ..viewport_overlay import (
     build_dashed_3d_segments,
     set_overlay_cursor,
 )
+from .. import construction as construct
 from .input import NAVIGATION_EVENTS
 from .snap import _find_editable_sketch_targets, _mat4_to_cols_array, _pick_level_child_group
 
@@ -86,6 +87,29 @@ class SKETCH_OT_select(bpy.types.Operator):
         if edit_obj and context.scene.sketch_snaps.edit_vertices:
             self._controls(context, edit_obj, vp_cols, vp_size, [mx, my], [mx, my],
                            9.0 * context.preferences.system.ui_scale, sel_mode)
+            return
+
+        aid = construct.pick(context, mx, my)
+        had_guides = False
+        if edit_obj is not None:
+            guides = KERNEL.export_guides(ensure_sketch_context(edit_obj))
+            had_guides = bool(construct.selected_guides(context, edit_obj, guides))
+        if sel_mode == "REPLACE" and not aid:
+            construct.clear_selection(context)
+        if aid is not None:
+            kind, obj, index = aid
+            if sel_mode == "REPLACE":
+                KERNEL.clear_all_selections()
+                construct.clear_selection(context)
+                for selected in list(context.selected_objects):
+                    selected.select_set(False)
+            if kind == "SECTION":
+                obj.select_set(sel_mode in {"REPLACE", "ADD"} or (sel_mode == "TOGGLE" and not obj.select_get()))
+            else:
+                construct.select_guide(context, obj, guides, int(kind == "GUIDE_POINT"), index, sel_mode)
+                obj.select_set(True)
+            if obj.select_get():
+                context.view_layer.objects.active = obj
             return
 
         # 1. Evaluar tanto los Subgrupos cerrados hijos de `edit_obj` como la geometría suelta editable de `edit_obj`
@@ -186,7 +210,7 @@ class SKETCH_OT_select(bpy.types.Operator):
 
         # 3. Clic en el espacio vacío (o sobre geometría externa fuera del grupo abierto)
         if sel_mode == "REPLACE":
-            had_level_sel = False
+            had_level_sel = had_guides
             for cand in editable_targets:
                 cid = ensure_sketch_context(cand)
                 if KERNEL.selection_counts(cid) != (0, 0):
@@ -215,6 +239,8 @@ class SKETCH_OT_select(bpy.types.Operator):
 
         is_xray = _is_viewport_xray_active(context) or context.scene.sketch_snaps.edit_hidden
         edit_obj = get_editing_context_object(context)
+        if sel_mode == "REPLACE":
+            construct.clear_selection(context)
         is_crossing = x1 < x0
         mn = [float(min(x0, x1)), float(min(y0, y1))]
         mx = [float(max(x0, x1)), float(max(y0, y1))]
@@ -369,8 +395,7 @@ def _deletion_tree(root):
     # Snapshot before deleting anything. Never orphan a protected child.
     nodes = [root]
     for obj in nodes:
-        if (is_sketch_group_locked(obj) or obj.library or obj.override_library
-                or is_sketch_section_plane(obj)):
+        if (is_sketch_group_locked(obj) or obj.library or obj.override_library):
             return None
         nodes.extend(obj.children)
     return nodes
@@ -436,6 +461,19 @@ class SKETCH_OT_delete_selected(bpy.types.Operator):
         if deleted_any:
             KERNEL.delete_selected(cid)
             sync_rust_to_blender_mesh(edit_obj, cid)
+
+        guides = KERNEL.export_guides(cid)
+        selected = construct.selected_guides(context, edit_obj, guides)
+        if selected:
+            changed = KERNEL.apply_eraser_action(cid, "ERASE", [],
+                                                 sorted(i for k,i in selected if k == 0),
+                                                 sorted(i for k,i in selected if k == 1))
+            if changed:
+                sync_rust_to_blender_mesh(edit_obj, cid)
+                deleted_any = True
+        construct.clear_selection(context)
+        if construct.remove_sections(context, list(context.selected_objects)):
+            deleted_any = True
 
         # Borrar también cualquier Grupo/Subgrupo cerrado seleccionado en el nivel actual (salvo si está Bloqueado)
         sel_groups = [
@@ -524,6 +562,11 @@ def build_eraser_hover_preview(context, mx: float, my: float, ctrl: bool = False
     cid = ensure_sketch_context(edit_obj)
     kind, elem_id = _pick_eraser_at_px(context, edit_obj, cid, mx, my, mode, tol_px=13.0)
     batches = []
+    aid = construct.pick(context, mx, my, guides=False) if mode == "ERASE" else None
+    if aid:
+        batches.append(([p for pair in construct.section_lines(aid[1])[1] for p in pair], col, 3.5))
+        OVERLAY_STATE.extra_3d_batches = batches
+        return
     obj_mat = get_effective_world_matrix(edit_obj)
     if kind == "EDGE":
         pairs = KERNEL.get_edges_line_pairs(cid, [int(elem_id)])
@@ -561,6 +604,10 @@ class SKETCH_OT_eraser(bpy.types.Operator):
             t = i / float(steps)
             sx = x0 + (x1 - x0) * t
             sy = y0 + (y1 - y0) * t
+            aid = construct.pick(context, sx, sy, guides=False) if mode == "ERASE" else None
+            if aid:
+                self.queued_sections.add(aid[1])
+                continue
             kind, elem_id = _pick_eraser_at_px(context, self.edit_obj, self.ctx_id, sx, sy, mode, tol_px=13.5)
             if kind == "EDGE":
                 eid = int(elem_id)
@@ -597,6 +644,8 @@ class SKETCH_OT_eraser(bpy.types.Operator):
         OVERLAY_STATE.extra_2d_markers = []
 
         batches = []
+        for obj in self.queued_sections:
+            batches.append(([p for pair in construct.section_lines(obj)[1] for p in pair], (1., .22, .2, 1.), 3.5))
         obj_mat = get_effective_world_matrix(self.edit_obj)
         if self.queued_edges:
             pairs = KERNEL.get_edges_line_pairs(self.ctx_id, self.queued_edges)
@@ -629,6 +678,9 @@ class SKETCH_OT_eraser(bpy.types.Operator):
             return {'CANCELLED'}
         edit_obj = get_editing_context_object(context)
         if edit_obj is None:
+            aid = construct.pick(context, event.mouse_region_x, event.mouse_region_y, guides=False) if not (event.ctrl or event.shift) else None
+            if aid and construct.remove_sections(context, [aid[1]]):
+                return {'FINISHED'}
             self.report({'INFO'}, "Haz doble clic en un SketchGroup para usar el Borrador (Alt+X)")
             return {'CANCELLED'}
 
@@ -636,10 +688,12 @@ class SKETCH_OT_eraser(bpy.types.Operator):
         self.ctx_id = ensure_sketch_context(edit_obj)
         self.orig_blob = bytes(KERNEL.serialize_context(self.ctx_id))
         self.orig_rev = int(KERNEL.context_revision(self.ctx_id) or 1)
+        self.queued_sections = set()
         self.queued_edges = []
         self.queued_edges_set = set()
         self.queued_guide_lines = []
         self.queued_guide_points = []
+        construct.clear_selection(context)
         self.any_live_modified = False
 
         mx, my = float(event.mouse_region_x), float(event.mouse_region_y)
@@ -686,6 +740,7 @@ class SKETCH_OT_eraser(bpy.types.Operator):
                 if changed > 0:
                     sync_rust_to_blender_mesh(self.edit_obj, self.ctx_id)
                     committed = True
+            committed = bool(construct.remove_sections(context, self.queued_sections)) or committed
             self._cleanup(context)
             return {'FINISHED'} if committed else {'CANCELLED'}
 
@@ -763,6 +818,7 @@ class SKETCH_OT_select_action(bpy.types.Operator):
                     if o.visible_get() and is_sketch_group(o) and o != edit_obj and o.parent == edit_obj:
                         o.select_set(True)
         elif self.action == 'NONE':
+            construct.clear_selection(context)
             KERNEL.clear_selection(int(cid))
             for o in list(context.selected_objects):
                 if o != edit_obj:

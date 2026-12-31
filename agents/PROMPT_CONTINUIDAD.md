@@ -1,9 +1,9 @@
-# Prompt de continuidad de BlendSketch · v1.10.15
+# Prompt de continuidad de BlendSketch · v1.10.16
 
 Copia el bloque en una conversación nueva con acceso al proyecto. Si cambias de PC, entrega también el ZIP de proyecto y usa la raíz extraída.
 
 ```text
-Continúa el desarrollo de BlendSketch en español. Toma como base la v1.10.15 en la rama codex/v1.10.15-l2 de Andres9603/blendsketch en GitHub. Verifica el manifiesto antes de empezar. Mantén main intacta. El ZIP BlendSketch-1.10.15-proyecto.zip también incluye las fuentes. El instalador sketch_mode_core-1.10.15.zip se distribuye aparte del repositorio.
+Continúa el desarrollo de BlendSketch en español. Toma como base la v1.10.16 (fuentes en revisión) en la rama codex/v1.10.16-l3 de Andres9603/blendsketch en GitHub. Verifica el manifiesto antes de empezar. Mantén main intacta. El último instalador comprobado es v1.10.15; no hay ZIP validado de esta reconstrucción L3. No confundas el código reconstruido con la copia Windows anterior.
 
 Lee primero agents/agents.md, el comienzo de agents/progress.md, agents/next_steps.md y las secciones 8 y 9 de agents/render_engine_spec.md. Verifica la versión en blender_addon/blender_manifest.toml. Conserva los cambios locales y deja la base intacta. Haz la siguiente versión en una carpeta nueva. Antes de editar, comprueba si el usuario ha cambiado la prioridad.
 
@@ -15,7 +15,7 @@ L1 ya está hecha. Mantén las 28 etiquetas cortas, mapas privados, Enter y Ente
 
 L2 quedó implementada. Conserva la dirección común del Offset de contornos, los bordes HARD y las divisiones SOFT de Bevel, los campos Tab y Shift+Tab y la oclusión de vértices con Alt+Z. Mantén los recorridos --mouse y --vertices.
 
-Continúa con L3 en v1.10.16. Guarda guías y planos de corte en el grupo abierto. Mejora su selección y borrado con Supr, X y Borrador. Durante la colocación de cortes admite X/Y/Z y flechas. Crea las cotas negras y visibles como SketchMeasure bajo su grupo en el Outliner. Antes de elegir la representación, verifica transformaciones anidadas, instancias, persistencia y deshacer. Consulta agents/next_steps.md.
+L3 v1.10.16 está implementada como candidata reconstruida. Revisa primero progress.md, compara la copia Windows si está disponible y ejecuta tests/test_blender_v11016.py con el núcleo real, la batería histórica y QA de viewport (guías, cortes, cotas, selección, borrado, copia/instancias, explode y Undo/Redo). El smoke test de Blender 4.3.2 utilizó un sustituto de Rust; no equivale a la integración real. Corrige los fallos antes de empaquetar y pasar a L4 v1.10.17.
 
 Después siguen L4 (Círculo 2 puntos sin Polygon, Rectángulo con `Ctrl` desde centro, `Select` Spray/Lasso, `Alt` instancia en Mirror), L5 (conversión `Blender ↔ BlendSketch` y desactivación limpia irreversible sin wireframe/reversión) y L6 (`Rotate` SketchUp corregido + `G`/`G+G`, `R`/`R+R` Trackball, `S` estilo Blender + punto base `B` con referencia en 3 puntos). Los pendientes anteriores (QA manual teclado latinoamericano, repetición de `tests/phase3_integration.py` con el ZIP `37f2f359...` y Blender 4.2) quedan conservados para después de Fase L.
 

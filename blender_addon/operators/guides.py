@@ -42,19 +42,32 @@ from .snap import (
 # 9. SKETCH TAPE MEASURE / GUÍAS CONSTRUCTIVAS (Líneas Guía paralelas y Puntos Guía)
 # =============================================================================
 class SKETCH_OT_clear_guides(bpy.types.Operator):
-    """Elimina todas las Líneas Guía y Puntos Guía constructivos de la escena"""
+    """Elimina guías del grupo abierto o del nivel raíz de la escena"""
 
     bl_idname = "sketch_mode.clear_guides"
     bl_label = "Borrar Guías"
     bl_options = {'REGISTER', 'UNDO'}
 
     def execute(self, context):
-        removed = KERNEL.clear_all_guides()
-        if context.view_layer is not None:
-            for obj in context.view_layer.objects:
-                if is_sketch_object(obj):
-                    cid = ensure_sketch_context(obj)
-                    sync_rust_to_blender_mesh(obj, cid)
+        from ..construction import clear_selection
+        edit_obj = get_editing_context_object(context)
+        targets = [edit_obj] if edit_obj is not None else [
+            o for o in context.scene.objects if is_sketch_object(o) and o.parent is None]
+        removed = 0
+        visited = set()
+        for obj in targets:
+            if is_sketch_group_locked(obj) or not obj.is_editable:
+                continue
+            cid = ensure_sketch_context(obj)
+            if cid in visited:
+                continue
+            visited.add(cid)
+            count = sum(KERNEL.guide_counts(cid))
+            if count:
+                KERNEL.clear_guides(cid)
+                sync_rust_to_blender_mesh(obj, cid)
+                removed += count
+        clear_selection(context)
         if context.area is not None:
             context.area.tag_redraw()
         self.report({'INFO'}, f"Eliminadas {removed} guías constructivas")

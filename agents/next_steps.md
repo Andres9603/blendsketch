@@ -1,6 +1,6 @@
 # BlendSketch — Plan de Continuación (`next_steps.md`)
 
-> **Base v1.10.15** · 2026-12-31. Conservar v1.10.14 como referencia.
+> **Base v1.10.16 (L3 en revisión de fuentes)** · 2026-12-31. Conservar v1.10.14 como referencia.
 > Leer [agents.md](agents.md), [progress.md](progress.md) y [render_engine_spec.md](render_engine_spec.md).
 
 ## Nuevo plan prioritario · Fase L (`L1`–`L6`, solicitudes del usuario)
@@ -21,6 +21,8 @@ L1 y L2 están completadas. Continuar con **L3 en v1.10.16**. Después siguen L4
 - [x] **Vértices discretos estilo Blender + oclusión real:** sustituir el azul exagerado por puntos discretos estilo Blender y ocultar vértices detrás de caras en modo sólido normal, revelándolos solo con `Alt+Z` (Rayos X).
 
 ### L3 (`v1.10.16`) · Guías, Cortes y Cotas dentro del grupo
+
+Fuentes reconstruidas y publicadas en rama separada. No marcar completada hasta comparar la copia Windows y pasar la QA con el núcleo real. Los siguientes puntos ya tienen implementación candidata; falta validar el recorrido completo. Ver progress.md.
 - [ ] **Guías (`Tape` / `Protractor`):** guardarlas dentro del grupo abierto (como SketchUp) y mejorar su selección y borrado (`Select` + `Supr`/`X` y `Eraser`).
 - [ ] **Planos de Corte (`Section Plane`):** guardarlos dentro del grupo abierto, facilitar selección/borrado y añadir bloqueo de eje con `X`/`Y`/`Z` y flechas `↑`/`→`/`←` al colocarlos (estilo SketchUp).
 - [ ] **Cotas 3D (`Dimensions`):** color negro por defecto y visibilidad en el Outliner bajo el nombre `SketchMeasure` (dentro de su grupo).
@@ -190,7 +192,7 @@ I1 a I6c pasaron las pruebas automáticas en 5.2. Los eventos de ventana no sust
 
 ### Base de trabajo
 
-1. Partir de la rama `codex/v1.10.15-l2` en v1.10.15 y conservar las suites históricas, incluyendo `test_blender_v11015.py`, `test_blender_v11014.py`, `viewport_workspace.py`, `test_blender_v1108.py`, `test_blender_v11011.py`, `test_blender_v11012.py`, `test_blender_v11013.py`, `viewport_transform_precision.py`, `viewport_scale_precision.py` y `viewport_add_menu.py`. Mantener el trabajo local hasta nueva indicación.
+1. Partir de la rama `codex/v1.10.16-l3` en v1.10.16; verificar L3 antes de L4 y conservar las suites históricas, incluyendo `test_blender_v11015.py`, `test_blender_v11014.py`, `viewport_workspace.py`, `test_blender_v1108.py`, `test_blender_v11011.py`, `test_blender_v11012.py`, `test_blender_v11013.py`, `viewport_transform_precision.py`, `viewport_scale_precision.py` y `viewport_add_menu.py`. Mantener el trabajo local hasta nueva indicación.
 2. Con Blender 5.2, `.\build.ps1` ejecuta 91 pruebas Rust y 33 suites Blender en la v1.10.15. Probar el ZIP con `python tests/run_viewport_qa.py --install-only`. Los recorridos sin argumentos y con `--mouse` abren ventanas. Respetar la preferencia del usuario de usar el monitor 2.
 3. Si hay Blender 4.2, apuntar `BLENDER_EXE` a su ejecutable, repetir `--install-only` y ejecutar las suites v182 y v190–v194 en segundo plano. Registrar versión y resultados. No deducir compatibilidad a partir de Blender 4.4.3.
 4. En el perfil habitual, revisar la selección por caja, el menú radial, Mirror con Ctrl, el panel inferior izquierdo y el sombreado de polígonos. Comparar el panel con F9 en la misma esquina. Comprobar el rechazo de un radio insuficiente sin perder la operación previa.

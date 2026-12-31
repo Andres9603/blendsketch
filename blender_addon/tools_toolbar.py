@@ -1217,6 +1217,8 @@ class SKETCH_TOOL_section(bpy.types.WorkSpaceTool):
     bl_keymap = (
         *COMMON_SHORTCUT_KEYMAP,
         ("sketch_mode.place_section_plane", {"type": 'LEFTMOUSE', "value": 'PRESS'}, None),
+        *(( "sketch_mode.place_section_plane", {"type": key, "value": 'PRESS'}, None)
+          for key in ('X', 'Y', 'Z', 'RIGHT_ARROW', 'LEFT_ARROW', 'UP_ARROW')),
     )
 
     def draw_settings(context, layout, tool):

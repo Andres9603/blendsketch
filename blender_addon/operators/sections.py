@@ -21,6 +21,7 @@ from ..hierarchy import (
     sync_rust_to_blender_mesh,
 )
 from ..viewport_overlay import OVERLAY_STATE, loop_to_line_pairs, set_overlay_cursor
+from ..construction import AXES, editable_section
 from .input import NAVIGATION_EVENTS
 from .snap import pick_viewport_face, solve_viewport_snap
 
@@ -109,7 +110,7 @@ def create_section_plane_object(context, center_w: Vector, normal_kept_w: Vector
         context.collection.objects.link(sec_obj)
 
     # Desactivar otros planos previos del mismo ámbito para evitar cortes cruzados accidentales (como en SketchUp)
-    for other in bpy.data.objects:
+    for other in context.scene.objects:
         if other != sec_obj and is_sketch_section_plane(other) and other.parent == parent_group:
             other["section_active"] = False
 
@@ -121,7 +122,7 @@ def create_section_plane_object(context, center_w: Vector, normal_kept_w: Vector
     ))
     if parent_group is not None:
         sec_obj.parent = parent_group
-        sec_obj.matrix_parent_inverse = Matrix.Identity(4)
+        sec_obj.matrix_parent_inverse = get_effective_world_matrix(parent_group).inverted_safe()
     set_object_world_matrix(sec_obj, mat_w)
     refresh_all_section_clipped_meshes()
     return sec_obj
@@ -170,9 +171,9 @@ class SKETCH_OT_place_section_plane(bpy.types.Operator):
         if context.area is None or context.area.type != 'VIEW_3D':
             return self.execute(context)
         mx, my = float(event.mouse_region_x), float(event.mouse_region_y)
-        self.locked_axis = 0
+        self.locked_axis = AXES.get(event.type, 0)
         self.last_mouse = (mx, my)
-        pw, nw, hs = _compute_section_preview_frame(context, mx, my, locked_axis=0)
+        pw, nw, hs = _compute_section_preview_frame(context, mx, my, locked_axis=self.locked_axis)
         # Si fue invocado por Clic Izquierdo desde `SKETCH_TOOL_section` en la barra T, colocar al instante!
         if event.type == 'LEFTMOUSE' and event.value == 'PRESS':
             self.location = (float(pw.x), float(pw.y), float(pw.z))
@@ -193,7 +194,7 @@ class SKETCH_OT_place_section_plane(bpy.types.Operator):
         if event.type in NAVIGATION_EVENTS:
             return {'PASS_THROUGH'}
         if event.value == 'PRESS':
-            ax_map = {'X': 1, 'RIGHT_ARROW': 1, 'Y': 2, 'LEFT_ARROW': 2, 'Z': 3, 'UP_ARROW': 3}
+            ax_map = AXES
             if event.type in ax_map and not event.alt:
                 code = ax_map[event.type]
                 self.locked_axis = 0 if self.locked_axis == code else code
@@ -230,15 +231,11 @@ class SKETCH_OT_place_section_plane(bpy.types.Operator):
 def _find_target_section_plane(context, name_hint: str = ""):
     if name_hint:
         o = bpy.data.objects.get(name_hint)
-        if is_sketch_section_plane(o):
-            return o
+        return o if editable_section(context, o) else None
     act = getattr(context, "active_object", None)
-    if is_sketch_section_plane(act):
+    if editable_section(context, act):
         return act
-    edit_obj = get_editing_context_object(context)
-    candidates = [o for o in bpy.data.objects if is_sketch_section_plane(o) and o.parent == edit_obj]
-    if not candidates:
-        candidates = [o for o in bpy.data.objects if is_sketch_section_plane(o)]
+    candidates = [o for o in context.scene.objects if editable_section(context, o)]
     for c in candidates:
         if bool(c.get("section_active", True)):
             return c
@@ -274,7 +271,7 @@ class SKETCH_OT_section_action(bpy.types.Operator):
             new_state = not bool(sec.get("section_active", True))
             sec["section_active"] = new_state
             if new_state:
-                for other in bpy.data.objects:
+                for other in context.scene.objects:
                     if other != sec and is_sketch_section_plane(other) and other.parent == sec.parent:
                         other["section_active"] = False
         elif self.action == 'REVERSE':
