@@ -90,7 +90,8 @@ def run():
     yield from search("rect", "rectangle")
     yield from search("rotado", "rotated_rectangle")
     yield from search("center", "arc_center")
-    yield from search("polygon", "polygon")
+    yield from search("diametro", "circle_2pt")
+    yield from search("polygon", "circle")
 
     # 3) Navegación con flechas + Backspace
     key("A", center, shift=True)

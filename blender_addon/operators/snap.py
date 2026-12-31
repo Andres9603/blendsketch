@@ -241,7 +241,7 @@ def solve_viewport_snap(
         else None
     )
 
-    # Ctrl and radius zero need only the initial face. Subsequent samples
+    # Alt and radius zero need only the initial face. Subsequent samples
     # on the fixed plane don't require traversing the scene or its edge trees.
     if rectangle and rectangle_plane is not None and radius_px <= 0.:
         scene_instances = []

@@ -25,7 +25,7 @@ class Frame(NamedTuple):
 
 _active = None
 DRAW_TOOLS = frozenset("sketch_mode." + name + "_tool" for name in
-    ("line", "rectangle", "rotated_rectangle", "circle", "polygon", "freehand",
+    ("line", "rectangle", "rotated_rectangle", "circle", "circle_2pt", "freehand",
      "arc", "arc_center", "arc_3pt"))
 
 

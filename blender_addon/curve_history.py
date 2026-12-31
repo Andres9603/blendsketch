@@ -37,6 +37,8 @@ def apply_curve(op, obj, cid, params):
             params["start"], params["end"], params["via"], params["center"], op.radius, op.segments)
     else:
         center = params["center"]
+        if params.get("two_point"):
+            center = [c + op.radius * d for c, d in zip(center, params["direction"])]
         start = [c + op.radius * d for c, d in zip(center, params["direction"])]
         if closed:
             result = k.preview_circle(center, start, params["normal"], op.segments)

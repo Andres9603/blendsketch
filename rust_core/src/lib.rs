@@ -1627,6 +1627,44 @@ impl SketchKernel {
         Ok(entry.selection.vertices.len())
     }
 
+    /// Snapshot the editable control points or CAD edge spans and face centers
+    /// once per gesture. Blender tests the actual viewport visibility on demand.
+    #[allow(clippy::type_complexity)]
+    fn stroke_targets(
+        &self, ctx_id: u64, controls: bool, hidden: bool,
+        clip_planes: Vec<([f64; 3], [f64; 3])>,
+    ) -> Vec<(u8, u64, [f64; 3], [f64; 3])> {
+        let Some(entry) = self.contexts.get(&ctx_id) else { return Vec::new(); };
+        let graph = &entry.graph;
+        let planes = mesher::normalized_planes(&clip_planes);
+        if controls {
+            return selection::control_vertices(graph, &planes)
+                .map(|(id, p)| (2, id, p.to_array(), p.to_array())).collect();
+        }
+        use topology::edge_flags;
+        let skip = if hidden { edge_flags::HIDDEN } else {
+            edge_flags::HIDDEN | edge_flags::USER_HIDDEN | edge_flags::SOFT
+        };
+        let mut targets = Vec::with_capacity(graph.edges.len() + graph.faces.len());
+        for (&id, edge) in &graph.edges {
+            if edge.flags & skip != 0 { continue; }
+            if let Some((a, b)) = mesher::clip_segment_by_planes(
+                graph.vertices[&edge.v1], graph.vertices[&edge.v2], &planes,
+            ) {
+                targets.push((1, id, a.to_array(), b.to_array()));
+            }
+        }
+        for (&id, face) in &graph.faces {
+            if face.outer_loop.len() < 3 { continue; }
+            let center = face.outer_loop.iter().map(|v| graph.vertices[v]).sum::<DVec3>()
+                / face.outer_loop.len() as f64;
+            if planes.iter().all(|&(o, n)| (center - o).dot(n) >= -1e-7) {
+                targets.push((0, id, center.to_array(), center.to_array()));
+            }
+        }
+        targets
+    }
+
     fn get_selected_vertices(&self, ctx_id: u64) -> Vec<u64> {
         let Some(entry) = self.contexts.get(&ctx_id) else {
             return Vec::new();
@@ -2816,6 +2854,23 @@ mod regression_tests {
         k.profile_edges(id, [0., 0., 1.], false, vec![]);
         k.restore_selection_snapshot(id, vec![1], vec![], vec![]);
         assert_eq!(k.serialize_context(id).unwrap().as_slice(), blob);
+    }
+
+    #[test]
+    fn stroke_targets_respect_clips_and_leave_the_graph_untouched() {
+        let mut k = SketchKernel::new();
+        let id = k.create_context();
+        k.add_polyline(id, vec![[0.; 3], [2., 0., 0.], [2., 2., 0.], [0., 2., 0.]], true).unwrap();
+        let before = k.serialize_context(id).unwrap();
+        let planes = vec![([1.5, 0., 0.], [1., 0., 0.])];
+        let all = k.stroke_targets(id, false, false, vec![]);
+        assert_eq!(all.len(), 5);
+        assert!(all.iter().any(|(kind, _, p, _)| *kind == 0 && *p == [1., 1., 0.]));
+        assert_eq!(k.stroke_targets(id, true, false, planes.clone()).len(), 2);
+        let cut = k.stroke_targets(id, false, false, planes);
+        assert_eq!(cut.len(), 3);
+        assert!(cut.iter().all(|(kind, _, a, b)| *kind == 1 && a[0] >= 1.5 && b[0] >= 1.5));
+        assert_eq!(k.serialize_context(id).unwrap(), before);
     }
 
     #[test]

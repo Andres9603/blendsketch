@@ -2,6 +2,15 @@
 
 Motor de modelado topológico no-manifold estilo SketchUp integrado como extensión nativa para Blender, con núcleo geométrico en **Rust (`f64` + PyO3 `abi3-py311`)** y puente de alto rendimiento con `foreach_set` hacia **Blender**.
 
+## v1.10.17 · L4 · Dibujo, selección y simetría (fuentes en revisión)
+
+- En **Shift+A** busca `diámetro` y marca los dos extremos del círculo. Puedes escribir `24s`, confirmar con Enter y luego escribir `40cm` para el diámetro. F9 permite cambiarlo manteniendo el primer punto. Para polígonos usa `6p` en Círculo.
+- En **Rectángulo (B)** pulsa **Ctrl** para alternar entre esquina y centro. Las medidas indican el ancho y el alto totales. Tras el primer clic, mantén **Alt** para suspender los imanes. Alt en el primer clic sigue iniciando el rectángulo rotado.
+- En **Select** elige Caja, Circle / Spray o Lazo. Arrastra y suelta para confirmar, usa la rueda para cambiar el radio y Esc para cancelar. Empieza con Shift para añadir o Ctrl para restar. Lazo comprueba el punto medio de cada arista y Spray alcanza cualquier tramo visible. Las caras se evalúan por el promedio de su contorno y los grupos por el centro de su caja.
+- En **Mirror (Shift+M)** pulsa **Alt** para crear una instancia vinculada de un grupo cerrado, **Ctrl** para una copia independiente o **L** para alternar entre ejes locales y globales.
+
+La selección requiere recompilar el núcleo con `stroke_targets`. Aún falta validar la integración con Rust y empaquetar el instalador. Consulta [el registro de pruebas](agents/progress.md).
+
 ## v1.10.16 · L3 · Guías, cortes y cotas (fuentes en revisión)
 
 - Las guías existentes de Tape y Protractor pertenecen al grafo del grupo. Select permite marcarlas y Supr/X eliminarlas; Clear Guides se limita al nivel activo. Las referencias de selección se verifican antes de borrar.
@@ -63,8 +72,9 @@ Con **B** y **On Face** activo, apunta al interior de una cara CAD. La primera e
 | Control en Rectángulo | Resultado |
 | --- | --- |
 | Rectángulo (px) en el encabezado | Radio propio entre 0 y 20 px. El valor inicial de 6 px admite puntos medios a 4,8 px y aristas a 3 px. Para otras herramientas se conserva el radio general. |
-| Mantener Ctrl | Suelta los imanes y la ayuda de cuadrado sin perder el plano. Suelta Ctrl para recuperarlos. |
-| Radio 0 | Deja libre el trazado incluso sin mantener Ctrl. |
+| Ctrl | Alterna esquina y centro. |
+| Mantener Alt tras el primer clic | Suspende los imanes y la ayuda de cuadrado sin perder el plano. Suelta Alt para recuperarlos. |
+| Radio 0 | Deja libre el trazado incluso sin mantener Alt. |
 | Mantener Shift | Fuerza un cuadrado. La ayuda automática mueve la esquina como máximo 2 px. |
 | X, Y o Z | Cambia el plano. Repite el eje para regresar a la cara inicial si está disponible. |
 | Escribir `2,150cm` y Enter | Confirma un rectángulo de 2 m por 1,5 m. Las medidas escritas prevalecen. |
@@ -220,7 +230,7 @@ Prueba rápida. Dibuja un rectángulo, elimina solo la cara, selecciona sus cuat
 Entra en un grupo con doble clic y pulsa **Shift + A**. Escribe para buscar en español o inglés, elige con las flechas y confirma con Enter. También puedes abrir **Añadir geometría** en el panel N de BlendSketch. Las tres elecciones más recientes se muestran arriba durante la sesión. Esc cierra el menú sin dibujar. El primer clic en la vista define el inicio del trazo.
 
 - **Dibujo** incluye Línea, Plano / Rectángulo, Rectángulo rotado y Mano alzada. Para el plano, marca dos esquinas sobre la superficie o el plano de trabajo. En Mano alzada mantén pulsado el botón mientras dibujas.
-- **Curvas** incluye Círculo, Polígono y los arcos de dos puntos, tres puntos o centro. El polígono comienza con seis lados. Escribe por ejemplo `8p` y Enter para elegir ocho, luego indica el radio. La cantidad de lados se guarda por separado de los segmentos del círculo.
+- **Curvas** incluye Círculo, Círculo de dos puntos y los arcos de dos puntos, tres puntos o centro. Para un polígono usa Círculo. Escribe por ejemplo `8p` y Enter para elegir ocho, luego indica el radio. La cantidad de lados se guarda por separado de los segmentos del círculo.
 - **Construcción** incluye Guía, Transportador, Cota y Plano de corte.
 
 Para cortar, busca **Corte de sección**. La barra T agrupa las variantes en los iconos de Línea, Rectángulo, Círculo y Arco. Los atajos L, B, C y A mantienen el modo clásico. El atajo del menú se puede reasignar en Atajos. Fuera de la edición CAD, Shift + A abre el menú habitual de Blender. Para incluir texto usa el objeto Texto de Blender. Se mantienen las anotaciones con guía y la geometría de rótulos anteriores.
@@ -474,7 +484,7 @@ Con `--workspace` se comprueban la barra CAD, Enter, el teclado numérico, los n
 
 1. Abre **Blender 5.2** → `Edit` → `Preferences` → `Get Extensions` (o `Add-ons`).
 2. Haz clic en la flecha superior derecha (`▾`) → **Install from Disk...**
-3. Selecciona `dist\sketch_mode_core-1.10.15.zip`.
+3. Selecciona el ZIP de la extensión compilada. El último instalador comprobado es `dist\sketch_mode_core-1.10.15.zip` y aún no incluye L3 ni L4.
 4. Al crear cualquier elemento (o desde la pestaña lateral `N` → **BlendSketch** → *Nuevo Grupo Sketch*), se crea y abre automáticamente dentro de un **`SketchGroup`**, activando los atajos personalizables estilo SketchUp (`Espacio` Seleccionar, `M` Mover, `L` Línea, `B` Rectángulo, `P` Push/Pull, `F` Sígueme, `O` Offset, `X` Eliminar, `Esc` Salir) únicamente mientras estás dentro del grupo.
 
 ## Hoja de Ruta

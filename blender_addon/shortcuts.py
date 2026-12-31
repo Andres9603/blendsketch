@@ -20,12 +20,12 @@ SKETCH_WORKSPACE_TOOL_LABELS = (
     "Paint Bucket",
     "Freehand",
     "Rotated Rectangle",
-    "Polygon",
+    "2-Point Circle",
     "Arc Center",
     "Arc 3 Points",
     "Line",
     "Rectangle",
-    "Circle / Polygon",
+    "Circle",
     "Arc",
     "Push/Pull",
     "Push/Pull Normales",
@@ -375,7 +375,7 @@ _DRAW_SECTIONS = (
     )),
     ("Curvas", (
         ("circle", "Círculo · Circle", "MESH_CIRCLE"),
-        ("polygon", "Polígono · Polygon", "MESH_CYLINDER"),
+        ("circle_2pt", "Círculo de 2 puntos · 2 Point Circle", "MESH_CIRCLE"),
         ("arc", "Arco · Arc (2 puntos)", "SPHERECURVE"),
         ("arc_3pt", "Arco de 3 puntos · 3 Point Arc", "CURVE_PATH"),
         ("arc_center", "Arco por centro · Center Arc", "SURFACE_NCURVE"),
@@ -1108,6 +1108,8 @@ def _bind_all_slots_into_keymap(km):
     for slot_id, *_rest in SHORTCUT_SPECS:
         key, ctrl, shift, alt, enabled = get_shortcut_binding(slot_id)
         if not enabled or not key or key == "NONE":
+            continue
+        if km.name == tool_keymap_name("Flip 3D") and key == "L" and not (ctrl or shift or alt):
             continue
         if km.name == tool_keymap_name("Section Plane") and not (ctrl or shift or alt) and key in {
             "X", "Y", "Z", "RIGHT_ARROW", "LEFT_ARROW", "UP_ARROW"

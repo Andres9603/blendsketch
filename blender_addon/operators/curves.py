@@ -364,7 +364,8 @@ class SKETCH_OT_draw_circle(bpy.types.Operator):
     """Dibuja Círculos (cilindros suaves al extruir) o Polígonos regulares (aristas duras, tecla P o Np)"""
 
     bl_idname = "sketch_mode.draw_circle"
-    bl_label = "Circle / Polygon"
+    bl_label = "Circle"
+    two_point: bpy.props.BoolProperty(default=False, options={'HIDDEN', 'SKIP_SAVE'})
     start_polygon: bpy.props.BoolProperty(default=False, options={'HIDDEN', 'SKIP_SAVE'})
     bl_options = {'REGISTER', 'UNDO'}
 
@@ -372,7 +373,15 @@ class SKETCH_OT_draw_circle(bpy.types.Operator):
     radius: bpy.props.FloatProperty(name="Radio", unit='LENGTH', precision=6, options={'SKIP_SAVE'})
     segments: bpy.props.IntProperty(name="Segmentos", default=12, min=3, max=256, options={'SKIP_SAVE'})
 
+    diameter: bpy.props.FloatProperty(name="Diámetro", unit='LENGTH', precision=6, options={'SKIP_SAVE'})
+
+    def draw(self, context):
+        self.layout.prop(self, "diameter" if self.two_point else "radius")
+        self.layout.prop(self, "segments")
+
     def execute(self, context):
+        if self.two_point:
+            self.radius = self.diameter * .5
         return replay(self, context, apply_curve)
 
     def _set_principal_plane(self, code: int):
@@ -412,7 +421,8 @@ class SKETCH_OT_draw_circle(bpy.types.Operator):
         raw = self.typed_buffer
         OVERLAY_STATE.typed_buffer = raw
         OVERLAY_STATE.measure_error = ""
-        OVERLAY_STATE.measurement = ("Radio", "")
+        measure = "Diámetro" if self.two_point else "Radio"
+        OVERLAY_STATE.measurement = (measure, "")
         OVERLAY_STATE.extra_3d_batches = []
         OVERLAY_STATE.hover_visible = False
         OVERLAY_STATE.current_pt = None
@@ -429,14 +439,16 @@ class SKETCH_OT_draw_circle(bpy.types.Operator):
         elif raw:
             distance = drawing_length(raw)
             if distance is None:
-                OVERLAY_STATE.measure_error = "Revisa el radio"
+                OVERLAY_STATE.measure_error = "Revisa el diámetro" if self.two_point else "Revisa el radio"
                 return
             target = self.center_pt + self._radius_direction() * distance
             snap_kind, label = "NONE", ""
         if target is None:
             return
+        # Keep the first click immutable across plane changes, numeric input and F9.
+        center = self.center_pt.lerp(target, .5) if self.two_point else self.center_pt
         res = KERNEL.preview_circle(
-            [float(self.center_pt.x), float(self.center_pt.y), float(self.center_pt.z)],
+            list(center),
             [float(target.x), float(target.y), float(target.z)],
             [float(self.plane_normal.x), float(self.plane_normal.y), float(self.plane_normal.z)],
             int(segs),
@@ -446,7 +458,8 @@ class SKETCH_OT_draw_circle(bpy.types.Operator):
 
         pts_raw, radius = res
         self.circle_world_pts = [Vector(p) for p in pts_raw]
-        self.current_radius = distance if distance is not None else float(radius)
+        self.current_radius = float(radius) if distance is None else distance / (2 if self.two_point else 1)
+        size = self.current_radius * (2 if self.two_point else 1)
 
         col = AXIS_COLORS.get(self.plane_code, (0.45, 0.52, 1.0, 1.0))
         batches = [
@@ -459,19 +472,19 @@ class SKETCH_OT_draw_circle(bpy.types.Operator):
         OVERLAY_STATE.current_pt = self.circle_world_pts[0]
         OVERLAY_STATE.snap_kind = snap_kind
         OVERLAY_STATE.label = label
-        OVERLAY_STATE.typed_prompt = "Radio / Ns / Np"
-        OVERLAY_STATE.measurement = ("Radio", f"{radius:.4f} m · {segs} lados")
+        OVERLAY_STATE.typed_prompt = measure + " / Ns / Np"
+        OVERLAY_STATE.measurement = (measure, f"{size:.4f} m · {segs} lados")
         OVERLAY_STATE.typed_buffer = self.typed_buffer
         OVERLAY_STATE.extra_3d_batches = batches
 
         if context.area is not None:
             mode_str = "Polígono (Aristas Duras)" if self.polygon_mode else "Círculo (Suave)"
-            r_txt = f"{self.typed_buffer}_" if self.typed_buffer else f"{radius:.4f} m"
+            r_txt = f"{self.typed_buffer}_" if self.typed_buffer else f"{size:.4f} m"
             if drawing_plane(self.obj):
-                context.area.header_text_set(f"{mode_str} · Plano fijo    Radio {r_txt}    Lados {segs}    P Círculo/Polígono")
+                context.area.header_text_set(f"{mode_str} · Plano fijo    {measure} {r_txt}    Lados {segs}    P Círculo/Polígono")
                 return
             context.area.header_text_set(
-                f"{mode_str} | Radio: {r_txt} | Lados: {segs} | "
+                f"{mode_str} | {measure}: {r_txt} | Lados: {segs} | "
                 f"[X/Y/Z]: Plano | [P]: Círculo/Polígono | [Ej: 1.5 o 24s o 6p + Enter]"
             )
 
@@ -493,7 +506,8 @@ class SKETCH_OT_draw_circle(bpy.types.Operator):
         if len(self.circle_world_pts) < 3:
             return {'RUNNING_MODAL'}
         self.radius = self.current_radius
-        if commit_curve(self, context, kind="circle", center=list(self.center_pt),
+        self.diameter = self.current_radius * 2
+        if commit_curve(self, context, kind="circle", center=list(self.center_pt), two_point=self.two_point,
                         normal=list(self.plane_normal), direction=list(self._radius_direction()),
                         polygon=self.polygon_mode):
             self._cleanup(context)

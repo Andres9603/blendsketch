@@ -25,7 +25,7 @@ def run():
     groups = [tuple(t.idname for t in entry if isinstance(t, ToolDef))
               for entry in tools if isinstance(entry, tuple)]
     for parts in (("line", "freehand"), ("rectangle", "rotated_rectangle"),
-                  ("circle", "polygon"), ("arc", "arc_center", "arc_3pt")):
+                  ("circle", "circle_2pt"), ("arc", "arc_center", "arc_3pt")):
         assert tuple("sketch_mode." + key + "_tool" for key in parts) in groups, groups
     assert not ops.choose_drawing.poll()
     obj, cid = h.get_or_create_sketch_object(ctx)

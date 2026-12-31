@@ -1,11 +1,19 @@
 # BlendSketch — Registro de Progreso y Hoja de Ruta (`progress.md`)
 
-> **Fuentes en revisión** · v1.10.16 (L3), rama `codex/v1.10.16-l3`. Última versión empaquetada comprobada: v1.10.15.
+> **Fuentes en revisión** · v1.10.17 (L4), rama `codex/v1.10.17-l4`. Último instalador comprobado en Windows, v1.10.15.
 > **Última actualización** 2026-12-31
 
 ## Punto de continuidad
 
-Se reconstruyó L3 desde el commit L2 `32101d64344435e0a12a313b2a0906dc76ad4e89` para publicar con autorización expresa. La copia local anterior de Windows quedó desconectada y no se dispone de sus archivos exactos. No se declara una release ni equivalencia byte por byte. La rama main y la rama L2 permanecen intactas.
+La base de L4 es el commit L3 `9b2fa986ee647d58049b31420fff5d241a53118e`. L3 se reconstruyó desde L2 al perder conexión con Windows. Comparar con aquella copia cuando esté disponible. Validar L3 y L4 juntas con el núcleo recién compilado antes de distribuir. El siguiente desarrollo es L5, v1.10.18.
+
+## 2026-12-31 · v1.10.17 · L4 en revisión
+
+- Dibujo. El círculo de dos puntos reemplaza la entrada Polygon en la barra y el menú. El primer punto fija un extremo del diámetro durante la edición numérica y F9. Se mantiene `Np` en Circle. En B, Ctrl alterna el centro y Alt suspende imanes tras el primer punto. Se conserva Alt+clic inicial para el rotado.
+- Selección. Caja por defecto, Circle / Spray con rueda y Lazo. Shift añade, Ctrl resta y Esc restaura. `stroke_targets` devuelve candidatos recortados en coordenadas locales. La proyección se organiza en celdas por gesto. Las caras cóncavas o perforadas pueden tener el centro fuera de la superficie. Los grupos cerrados se evalúan por centro de caja sin prueba individual de oclusión.
+- Flip 3D. Alt vincula grupos, Ctrl copia y L cambia el espacio. Se conserva la transformación al reflejar bajo padres con escala no uniforme. Para vincular geometría suelta primero hay que agruparla.
+- Pruebas en Blender 4.3.2 con perfil de fábrica y núcleo sustituido. Pasaron `tests/test_l4_smoke.py`, `tests/test_construction_smoke.py`, registro y atajos de L1 y comprobaciones de búsqueda, diseño y navegación de K13. También pasaron compileall y la validación del manifiesto. El sustituto permite probar operadores y objetos de Blender, pero no ejecuta la topología de Rust.
+- Pendiente. Sin Cargo ni binario compatible en este entorno. Compilar y probar Rust, ejecutar `tests/test_blender_v11016.py` y `tests/test_blender_v11017.py` con el nuevo núcleo, completar regresiones y QA de viewport de [next_steps.md](next_steps.md). Sin ZIP de L4 ni cambios en Sketch-Engine.
 
 ## 2026-12-31 · v1.10.16 · L3 en revisión
 

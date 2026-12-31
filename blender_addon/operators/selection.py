@@ -306,6 +306,15 @@ class SKETCH_OT_select(bpy.types.Operator):
             return {'CANCELLED'}
 
         mx, my = float(event.mouse_region_x), float(event.mouse_region_y)
+        self.stroke = None
+        shape = context.scene.sketch_snaps.selection_shape
+        if shape != 'BOX':
+            from ..stroke_selection import Stroke
+            self.stroke = Stroke(context, shape, (mx, my), event)
+            OVERLAY_STATE.modal_active = True
+            context.window_manager.modal_handler_add(self)
+            context.area.tag_redraw()
+            return {'RUNNING_MODAL'}
         now = time.perf_counter()
         if (
             now - _SELECT_CLICK_STATE["time"] <= 0.38
@@ -333,6 +342,12 @@ class SKETCH_OT_select(bpy.types.Operator):
     def modal(self, context, event):
         if context.area is not None:
             context.area.tag_redraw()
+
+        if self.stroke is not None:
+            status = self.stroke.handle(context, event)
+            if status != {'RUNNING_MODAL'}:
+                self._cleanup(context)
+            return status
 
         if event.type in {'LEFT_CTRL', 'RIGHT_CTRL', 'LEFT_SHIFT', 'RIGHT_SHIFT'}:
             self.sel_mode = _sel_mode_from_modifiers(bool(event.ctrl), bool(event.shift))
@@ -381,9 +396,13 @@ class SKETCH_OT_select(bpy.types.Operator):
         return {'RUNNING_MODAL'}
 
     def cancel(self, context):
+        if getattr(self, "stroke", None) is not None:
+            self.stroke.restore(context)
         self._cleanup(context)
 
     def _cleanup(self, context):
+        OVERLAY_STATE.select_lasso = []
+        OVERLAY_STATE.extra_screen_markers = []
         OVERLAY_STATE.modal_active = False
         OVERLAY_STATE.select_box_2d = None
         if context.area is not None:

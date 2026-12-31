@@ -190,6 +190,7 @@ _mat4_to_cols_array = lambda matrix: identity
 _pick_level_child_group = lambda *args: (None, math.inf)
 _find_editable_sketch_targets = lambda ctx: [obj]
 get_effective_world_matrix = lambda obj: NS(translation=V([0,0,0]))
+construct = NS(pick=lambda *args: None, selected_guides=lambda *args: set(), clear_selection=lambda ctx: None)
 point = extract("operators/selection.py", "_handle_point_click")
 point(NS(), ctx, 50, 50, 1, "REPLACE")
 assert KERNEL.get_selection_snapshot(c)[1] == [0]

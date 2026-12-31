@@ -57,6 +57,13 @@ def _on_section_setting_updated(self, context):
 
 
 class SketchSnapSettings(bpy.types.PropertyGroup):
+    selection_shape: bpy.props.EnumProperty(
+        name="Selección", default='BOX', options={'SKIP_SAVE'},
+        items=[('BOX', "Caja", "Clic o arrastre de ventana y cruce"),
+               ('CIRCLE', "Circle / Spray", "Pinta la selección. Rueda ajusta el radio"),
+               ('LASSO', "Lazo", "Traza un contorno libre")],
+    )
+    spray_radius: bpy.props.IntProperty(name="Radio (px)", min=4, max=300, default=32)
     leader_text: bpy.props.StringProperty(name="Etiqueta", default="Acceso", maxlen=160)
     show_leaders: bpy.props.BoolProperty(name="Mostrar etiquetas", default=True)
     cad_style: bpy.props.EnumProperty(
@@ -449,7 +456,12 @@ class SKETCH_GT_snap_probe(bpy.types.Gizmo):
             OVERLAY_STATE.show_hidden_geometry = False
             OVERLAY_STATE.extra_3d_batches = []
             OVERLAY_STATE.extra_2d_markers = []
-            OVERLAY_STATE.extra_screen_markers = []
+            settings = context.scene.sketch_snaps
+            OVERLAY_STATE.extra_screen_markers = (
+                [(mx, my, "CIRCLE", (.2, .65, 1., .13), settings.spray_radius)]
+                if settings.selection_shape == 'CIRCLE' else [])
+            if settings.selection_shape == 'CIRCLE':
+                context.area.tag_redraw()
             return -1
 
         if tool_id == "sketch_mode.bevel_tool":
@@ -613,7 +625,7 @@ class SKETCH_TOOL_select(bpy.types.WorkSpaceTool):
     bl_idname = "sketch_mode.select_tool"
     bl_label = "Select"
     bl_description = (
-        "Selecciona caras/aristas (Clic, Shift+Clic, Doble/Triple Clic, Caja Izq-Der / Der-Izq), "
+        "Selecciona con Caja, Circle / Spray o Lazo en la cabecera. Shift suma y Ctrl resta en Spray y Lazo. "
         "Clic Derecho para Menú Contextual Sketch, agrupa (Ctrl+G), borra (X) y entra/sale con Doble Clic"
     )
     bl_icon = "ops.generic.select"
@@ -630,6 +642,10 @@ class SKETCH_TOOL_select(bpy.types.WorkSpaceTool):
     )
 
     def draw_settings(context, layout, tool):
+        settings = context.scene.sketch_snaps
+        layout.prop(settings, "selection_shape", text="")
+        if settings.selection_shape == 'CIRCLE':
+            layout.prop(settings, "spray_radius")
         draw_shared_sketch_header(context, layout)
 
 
@@ -686,15 +702,15 @@ class SKETCH_TOOL_rectangle(bpy.types.WorkSpaceTool):
     bl_context_mode = 'OBJECT'
     bl_idname = "sketch_mode.rectangle_tool"
     bl_label = "Rectangle"
-    bl_description = "Rectángulo sobre cara o plano. Ctrl libera los imanes, Shift fuerza cuadrado y Alt+Clic inicia Rectángulo Rotado"
+    bl_description = "Rectángulo sobre cara o plano. Ctrl dibuja desde el centro, Shift fuerza cuadrado. Alt libera imanes tras el primer clic. Alt+Clic inicia Rectángulo Rotado"
     bl_icon = "ops.gpencil.primitive_box"
     bl_cursor = 'CROSSHAIR'
     bl_widget = "VIEW3D_GGT_sketch_snap_hover"
     draw_cursor = draw_sketch_workspace_tool_cursor
     bl_keymap = (
         *COMMON_SHORTCUT_KEYMAP,
-        ("sketch_mode.draw_rectangle", {"type": 'LEFTMOUSE', "value": 'PRESS'}, None),
-        ("sketch_mode.draw_rectangle", {"type": 'LEFTMOUSE', "value": 'PRESS', "ctrl": True}, None),
+        *(("sketch_mode.draw_rectangle", {"type": 'LEFTMOUSE', "value": 'PRESS', **mods}, None)
+          for mods in ({}, {"ctrl": True}, {"shift": True}, {"ctrl": True, "shift": True})),
         ("sketch_mode.draw_rotated_rectangle", {"type": 'LEFTMOUSE', "value": 'PRESS', "alt": True}, None),
     )
 
@@ -731,7 +747,7 @@ class SKETCH_TOOL_circle(bpy.types.WorkSpaceTool):
     bl_space_type = 'VIEW_3D'
     bl_context_mode = 'OBJECT'
     bl_idname = "sketch_mode.circle_tool"
-    bl_label = "Circle / Polygon"
+    bl_label = "Circle"
     bl_description = (
         "Dibuja Círculos (cilindros suaves al extruir) o Polígonos regulares (tecla P o 6p), "
         "con bloqueo X/Y/Z e imán automático al Centro (atajo C)"
@@ -781,22 +797,21 @@ class SKETCH_TOOL_rotated_rectangle(bpy.types.WorkSpaceTool):
     draw_settings = staticmethod(SKETCH_TOOL_rectangle.draw_settings)
 
 
-class SKETCH_TOOL_polygon(bpy.types.WorkSpaceTool):
+class SKETCH_TOOL_circle_2pt(bpy.types.WorkSpaceTool):
     bl_space_type = 'VIEW_3D'
     bl_context_mode = 'OBJECT'
-    bl_idname = "sketch_mode.polygon_tool"
-    bl_label = "Polygon"
-    bl_description = "Polígono regular · Indica el centro y el radio"
-    bl_icon = SKETCH_TOOL_circle.bl_icon
+    bl_idname = "sketch_mode.circle_2pt_tool"
+    bl_label = "2-Point Circle"
+    bl_description = "Círculo por diámetro · Marca dos extremos o escribe la longitud. Ns cambia los lados"
+    bl_icon = "ops.generic.select_circle"
     bl_cursor = 'CROSSHAIR'
     bl_widget = "VIEW3D_GGT_sketch_snap_hover"
     draw_cursor = draw_sketch_workspace_tool_cursor
     bl_keymap = (
-        ("sketch_mode.draw_circle", {"type": 'LEFTMOUSE', "value": 'PRESS'}, {"properties": [("start_polygon", True)]}),
+        ("sketch_mode.draw_circle", {"type": 'LEFTMOUSE', "value": 'PRESS'}, {"properties": [("two_point", True)]}),
     )
     def draw_settings(context, layout, tool):
-        layout.prop(context.scene.sketch_snaps, "polygon_sides")
-        draw_shared_sketch_header(context, layout)
+        draw_shared_sketch_header(context, layout, show_circle_segments=True)
 
 
 class SKETCH_TOOL_arc_center(bpy.types.WorkSpaceTool):
@@ -1064,7 +1079,7 @@ class SKETCH_TOOL_flip(bpy.types.WorkSpaceTool):
     bl_label = "Flip 3D"
     bl_description = (
         "Simetría / Mirror moderno estilo SketchUp (Shift+M): muestra los 3 Planos de color Rojo (X), Verde (Y) y Azul (Z); "
-        "Clic voltea, Arrastrar y soltar refleja con imán CAD, Ctrl activa Copia Simétrica (+), Alt alterna Ejes Locales/Globales"
+        "Clic voltea, Arrastrar y soltar refleja con imán CAD, Ctrl activa Copia Simétrica (+), Alt crea instancia vinculada de grupos y L alterna ejes locales/globales"
     )
     bl_icon = "ops.gpencil.edit_mirror"
     bl_cursor = 'DEFAULT'
@@ -1072,6 +1087,7 @@ class SKETCH_TOOL_flip(bpy.types.WorkSpaceTool):
     draw_cursor = draw_sketch_workspace_tool_cursor
     bl_keymap = (
         *COMMON_SHORTCUT_KEYMAP,
+        ("sketch_mode.flip_modifier", {"type": 'L', "value": 'PRESS'}, None),
         ("sketch_mode.flip_modifier", {"type": 'LEFT_CTRL', "value": 'PRESS', "any": True}, None),
         ("sketch_mode.flip_modifier", {"type": 'RIGHT_CTRL', "value": 'PRESS', "any": True}, None),
         ("sketch_mode.flip_modifier", {"type": 'LEFT_ALT', "value": 'PRESS', "any": True}, None),

@@ -344,13 +344,12 @@ class SKETCH_OT_draw_rectangle(bpy.types.Operator):
             self.plane_normal = zw
 
     def _compute_corners(self, w: float, h: float):
-        p0 = self.p1
-        p1 = self.p1 + self.u_axis * w
-        p2 = self.p1 + self.u_axis * w + self.v_axis * h
-        p3 = self.p1 + self.v_axis * h
-        return [p0, p1, p2, p3]
+        u, v = self.u_axis * w, self.v_axis * h
+        origin = self.p1 - (u + v) * .5 if self.from_center else self.p1
+        return [origin, origin + u, origin + u + v, origin + v]
 
     def _refresh(self, context, mx: float, my: float):
+        OVERLAY_STATE.extra_2d_markers = []
         # The kernel ranks only candidates in the established drawing plane.
         # Never project an unrelated rear vertex onto this face.
         snap = solve_viewport_snap(
@@ -416,6 +415,9 @@ class SKETCH_OT_draw_rectangle(bpy.types.Operator):
             is_square = abs(pair[0] - pair[1]) < 1e-7
             label = "Cuadrado" if is_square else ""
             snap_kind = "NONE"
+        elif self.from_center:
+            # The pointer specifies half extents. Typed lengths are always full dimensions.
+            w, h = 2*w, 2*h
         self.width_val = w
         self.height_val = h
         corners = self._compute_corners(w, h)
@@ -428,6 +430,7 @@ class SKETCH_OT_draw_rectangle(bpy.types.Operator):
 
         OVERLAY_STATE.hover_visible = True
         OVERLAY_STATE.start_pt = None
+        OVERLAY_STATE.extra_2d_markers = [(self.p1, "CROSS", col, 6.)] if self.from_center else []
         OVERLAY_STATE.current_pt = corners[2]
         OVERLAY_STATE.snap_kind = snap_kind
         OVERLAY_STATE.label = label
@@ -444,7 +447,8 @@ class SKETCH_OT_draw_rectangle(bpy.types.Operator):
                 else f"{abs(w):.4f} m × {abs(h):.4f} m"
             )
             sq_txt = " [Cuadrado]" if is_square else ""
-            hint = "Sin imanes" if self.free_corner or not settings.rectangle_snap_px else "Ctrl · Libre"
+            hint = "Centro" if self.from_center else "Ctrl Centro"
+            hint += " · Sin imanes" if self.free_corner or not settings.rectangle_snap_px else " · Alt Libre"
             if drawing_plane(self.obj):
                 context.area.header_text_set(f"Rectángulo · Plano fijo   {dims_txt}{sq_txt}    {hint}    Shift Cuadrado    Ancho,alto + Enter")
                 return
@@ -477,7 +481,8 @@ class SKETCH_OT_draw_rectangle(bpy.types.Operator):
         existing = peek_sketch_object(context)
         self._created_new_obj = existing is None
 
-        self.free_corner = bool(event.ctrl)
+        self.from_center = bool(event.ctrl)
+        self.free_corner = False
         fixed = drawing_plane(existing)
         pre_snap = solve_viewport_snap(
             context, event.mouse_region_x, event.mouse_region_y,
@@ -536,11 +541,16 @@ class SKETCH_OT_draw_rectangle(bpy.types.Operator):
             return {'PASS_THROUGH'}
 
         if event.type in {'LEFT_CTRL', 'RIGHT_CTRL'}:
+            if event.value == 'PRESS' and not getattr(event, 'is_repeat', False):
+                self.from_center = not self.from_center
+            self._refresh(context, *self.last_mouse)
+            return {'RUNNING_MODAL'}
+        if event.type in {'LEFT_ALT', 'RIGHT_ALT'}:
             self.free_corner = event.value == 'PRESS'
             self._refresh(context, *self.last_mouse)
             return {'RUNNING_MODAL'}
         if event.type in {'MOUSEMOVE', 'LEFTMOUSE'}:
-            self.free_corner = bool(event.ctrl)
+            self.free_corner = bool(event.alt)
 
         if event.type in {'LEFT_SHIFT', 'RIGHT_SHIFT'}:
             self.force_square = event.value == 'PRESS'

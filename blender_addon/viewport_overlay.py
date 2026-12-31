@@ -28,7 +28,7 @@ from .hierarchy import (
 SKETCH_TOOL_IDS = {
     "sketch_mode.arc_3pt_tool",
     "sketch_mode.arc_center_tool",
-    "sketch_mode.polygon_tool",
+    "sketch_mode.circle_2pt_tool",
     "sketch_mode.rotated_rectangle_tool",
     "sketch_mode.freehand_tool",
     "sketch_mode.select_tool",
@@ -70,7 +70,7 @@ FACE_PICK_TOOL_IDS = {
 TOOL_ID_TO_CURSOR_KEY = {
     "sketch_mode.arc_3pt_tool": "ARC",
     "sketch_mode.arc_center_tool": "ARC",
-    "sketch_mode.polygon_tool": "CIRCLE",
+    "sketch_mode.circle_2pt_tool": "CIRCLE",
     "sketch_mode.rotated_rectangle_tool": "RECTANGLE",
     "sketch_mode.freehand_tool": "LINE",
     "sketch_mode.select_tool": "SELECT",
@@ -163,6 +163,7 @@ class OverlayState:
         self.show_hidden_geometry = False
         # Caja 2D de selección: `(x0, y0, x1, y1, is_crossing)` o `None`
         self.select_box_2d = None
+        self.select_lasso = []
         # Sobrescritura opcional de icono de herramienta y badge de modificador en el cursor (`+`, `-`, `±`, `~`, etc.)
         self.cursor_tool_key = ""
         self.cursor_badge = ""
@@ -238,6 +239,7 @@ def sync_overlay_tool(context):
         if _OVERLAY_OWNER_TOOL == "sketch_mode.flip_tool":
             from .operators.flip import _FLIP_TOOL_STATE
             _FLIP_TOOL_STATE["copy_mode"] = False
+            _FLIP_TOOL_STATE["linked"] = False
             _FLIP_TOOL_STATE["custom_offsets"] = [0.0, 0.0, 0.0]
     _OVERLAY_OWNER_TOOL = active
     _OVERLAY_OWNER_INITIALIZED = True
@@ -1259,7 +1261,7 @@ def _draw_2d_marker(px, py, shape: str, color, radius=6.5):
     shader.bind()
 
     if shape == "CIRCLE":
-        segs = 16
+        segs = 64 if radius > 15 else 16
         ring = [
             (px + math.cos(2.0 * math.pi * i / segs) * radius,
              py + math.sin(2.0 * math.pi * i / segs) * radius)
@@ -2017,6 +2019,11 @@ def _draw_view3d_post_pixel():
             blf.color(0, 0.55, 0.85, 1.0, 1.0)
             blf.draw(0, banner)
 
+        if len(OVERLAY_STATE.select_lasso) >= 2:
+            shader = gpu.shader.from_builtin('UNIFORM_COLOR')
+            shader.bind()
+            points = loop_to_line_pairs(OVERLAY_STATE.select_lasso)
+            _draw_2d_stroked_lines(shader, points, (.25, .7, 1., 1.), 1.6)
         if OVERLAY_STATE.select_box_2d is not None:
             bx0, by0, bx1, by1, is_cross = OVERLAY_STATE.select_box_2d
             _draw_2d_select_box(bx0, by0, bx1, by1, is_cross)

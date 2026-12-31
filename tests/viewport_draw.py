@@ -77,7 +77,8 @@ def run():
     yield from search('circle', 'circle')
     yield from search('rotado', 'rotated_rectangle')
     yield from search('center', 'arc_center')
-    yield from search('polygon', 'polygon')
+    yield from search('diametro', 'circle_2pt')
+    yield from search('polygon', 'circle')
     assert kernel.context_stats(cid) == (0,0,0)
     key("LEFTMOUSE", center)
     yield

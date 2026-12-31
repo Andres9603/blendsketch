@@ -105,6 +105,10 @@ def filter_draw_entries(query: str, sections) -> list[dict]:
     for heading, entries in sections:
         for key, label, icon in entries:
             es_part, en_part, aliases = split_draw_aliases(label)
+            if key == "circle":
+                aliases += ("polygon", "poligono")
+            elif key == "circle_2pt":
+                aliases += ("diametro", "diameter", "2pt", "circulo dos puntos")
             catalog.append(
                 {
                     "key": key,
@@ -570,18 +574,14 @@ def _draw_tool_glyph(shader, key: str, cx: float, cy: float, half: float, color)
         pts = [(-0.8, -0.5), (-0.3, 0.5), (0.2, -0.2), (0.8, 0.6)]
         for i in range(len(pts) - 1):
             seg(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1])
-    elif key == "circle":
-        n = 14
+    elif key in {"circle", "circle_2pt"}:
+        n = 16
         for i in range(n):
             a0 = 2.0 * math.pi * i / n
             a1 = 2.0 * math.pi * (i + 1) / n
             seg(math.cos(a0) * 0.78, math.sin(a0) * 0.78, math.cos(a1) * 0.78, math.sin(a1) * 0.78)
-    elif key == "polygon":
-        n = 6
-        for i in range(n):
-            a0 = 2.0 * math.pi * i / n + math.pi / 6.0
-            a1 = 2.0 * math.pi * (i + 1) / n + math.pi / 6.0
-            seg(math.cos(a0) * 0.82, math.sin(a0) * 0.82, math.cos(a1) * 0.82, math.sin(a1) * 0.82)
+        if key == "circle_2pt":
+            seg(-.55, -.55, .55, .55)
     elif key == "arc":
         n = 10
         for i in range(n):

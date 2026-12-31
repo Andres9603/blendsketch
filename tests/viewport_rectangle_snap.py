@@ -110,10 +110,10 @@ def run():
     move(near)
     yield
     expect(ref, 'ENDPOINT')
-    event("LEFT_CTRL","PRESS",near,ctrl=True)
+    event("LEFT_ALT","PRESS",near,alt=True)
     yield
     expect(near)
-    event("LEFT_CTRL","RELEASE",near)
+    event("LEFT_ALT","RELEASE",near)
     yield
     expect(ref,'ENDPOINT')
     settings.rectangle_snap_px = 0
@@ -125,6 +125,14 @@ def run():
     move(wide)
     yield
     expect(wide)
+    event("LEFT_CTRL", "PRESS", wide, ctrl=True)
+    yield
+    a, _, b, _ = state.extra_3d_batches[0][0][::2]
+    assert location((a+b)*.5) == start and location(b) == wide
+    event("LEFT_CTRL", "RELEASE", wide)
+    yield
+    key("LEFT_CTRL", wide)
+    yield
     assert state.label != 'Cuadrado'
     event('LEFT_SHIFT','PRESS',wide,shift=True)
     yield
@@ -137,10 +145,10 @@ def run():
     move(almost)
     yield
     assert state.label=='Cuadrado', state.label
-    event("LEFT_CTRL","PRESS",almost,ctrl=True)
+    event("LEFT_ALT","PRESS",almost,alt=True)
     yield
     expect(almost)
-    event("LEFT_CTRL","RELEASE",almost)
+    event("LEFT_ALT","RELEASE",almost)
     yield
     move(end)
     yield
@@ -154,7 +162,7 @@ def run():
     for corner in corners:
         assert any((v-corner).length < 1.e-5 for v in vertices), (corner, vertices)
     assert all(abs(v.z-1)<1.e-5 for v in vertices)
-    print("PASS K11 rectangle support, rear magnets, radius, Ctrl, Shift, bounded square and commit", flush=True)
+    print("PASS K11 rectangle support, rear magnets, radius, Alt, Shift, bounded square and commit", flush=True)
 
 
     # At an angle, projecting an off-plane candidate orthogonally used to

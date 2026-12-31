@@ -7,6 +7,7 @@ from mathutils import Matrix, Vector
 from ..hierarchy import (
     KERNEL,
     compute_hierarchy_local_bounds,
+    copy_group_tree,
     ensure_sketch_context,
     get_editing_context_object,
     get_effective_world_matrix,
@@ -42,6 +43,7 @@ _FLIP_TOOL_STATE = {
     "custom_offsets": [0.0, 0.0, 0.0],
     "use_global_axes": False,
     "copy_mode": False,
+    "linked": False,
 }
 
 
@@ -410,7 +412,7 @@ def build_flip_planes_hover_overlay(context, mx: float, my: float):
     """Dibuja en vivo los 3 Planos R/G/B de `Flip 3D` en cuanto la herramienta está activa en la barra `T`."""
     use_glob = bool(_FLIP_TOOL_STATE.get("use_global_axes", False))
     cp_mode = bool(_FLIP_TOOL_STATE.get("copy_mode", False))
-    badge = "+" if cp_mode else ("G" if use_glob else "")
+    badge = "L" if _FLIP_TOOL_STATE["linked"] else "+" if cp_mode else ("G" if use_glob else "")
     set_overlay_cursor(context, mx, my, tool_key="FLIP", badge=badge)
 
     OVERLAY_STATE.hover_visible = False
@@ -447,13 +449,13 @@ def build_flip_planes_hover_overlay(context, mx: float, my: float):
     half_ext = _compute_flip_half_extents(bmin_f, bmax_f)
     hovered_ax = _pick_flip_plane_in_frame(context, mx, my, frame_mat, c0, half_ext, offsets)
     tris_b, line_b = _render_flip_planes_batches(
-        mode, groups, edit_obj, cid, use_whole, frame_mat, bmin_f, bmax_f, offsets, hovered_ax, cp_mode
+        mode, groups, edit_obj, cid, use_whole, frame_mat, bmin_f, bmax_f, offsets, hovered_ax, cp_mode or _FLIP_TOOL_STATE["linked"]
     )
     OVERLAY_STATE.extra_3d_tris = tris_b
     OVERLAY_STATE.extra_3d_batches = line_b
 
 
-def _apply_world_plane_reflection_to_group(context, grp, pw: Vector, nw: Vector, is_copy: bool):
+def _apply_world_plane_reflection_to_group(context, grp, pw: Vector, nw: Vector, is_copy: bool, linked=False):
     """Refleja un `SketchGroup` sobre el plano mundial `(pw, nw)`. En grupos hoja sin instancias compartidas,
     refleja los vértices en `f64` manteniendo determinante positivo `(+1, +1, +1)` en la matriz del objeto.
     """
@@ -464,6 +466,16 @@ def _apply_world_plane_reflection_to_group(context, grp, pw: Vector, nw: Vector,
         (2.0 * nw.z * nw.x, 2.0 * nw.z * nw.y, 2.0 * nw.z * nw.z),
     ))
     refl_w = Matrix.Translation(pw) @ h3.to_4x4() @ Matrix.Translation(-pw)
+
+    if linked:
+        # Keep the original local basis. The parent inverse can represent the
+        # shear induced by a world-space mirror below a nonuniform parent.
+        result = copy_group_tree(context, grp, refl_w @ orig_m, linked=True)
+        if grp.parent is not None:
+            parent = get_effective_world_matrix(grp.parent)
+            result.matrix_parent_inverse = parent.inverted_safe() @ refl_w @ parent @ grp.matrix_parent_inverse
+            result.matrix_basis = grp.matrix_basis.copy()
+        return result
 
     target_grp = grp
     if is_copy:
@@ -499,13 +511,16 @@ class SKETCH_OT_flip_modifier(bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         from ..viewport_overlay import get_active_sketch_tool_id
-        return (get_editing_context_object(context) is not None
-                and get_active_sketch_tool_id(context) == "sketch_mode.flip_tool"
+        return (get_active_sketch_tool_id(context) == "sketch_mode.flip_tool"
                 and not OVERLAY_STATE.modal_active)
 
     def invoke(self, context, event):
         if event.type in {'LEFT_CTRL', 'RIGHT_CTRL'}:
             _FLIP_TOOL_STATE["copy_mode"] = not _FLIP_TOOL_STATE["copy_mode"]
+            _FLIP_TOOL_STATE["linked"] = False
+        elif event.type in {'LEFT_ALT', 'RIGHT_ALT'}:
+            _FLIP_TOOL_STATE["linked"] = not _FLIP_TOOL_STATE["linked"]
+            _FLIP_TOOL_STATE["copy_mode"] = False
         else:
             _FLIP_TOOL_STATE["use_global_axes"] = not _FLIP_TOOL_STATE["use_global_axes"]
             _FLIP_TOOL_STATE["custom_offsets"] = [0.0, 0.0, 0.0]
@@ -515,7 +530,7 @@ class SKETCH_OT_flip_modifier(bpy.types.Operator):
 
 
 class SKETCH_OT_flip_planes(bpy.types.Operator):
-    """Herramienta Visual Flip 3D estilo SketchUp moderno (Barra T / Shift+M): Planos Rojo/Verde/Azul en vivo, Clic voltea, Arrastrar y soltar refleja con imán, Ctrl Copia (+), Alt Ejes Locales/Globales"""
+    """Herramienta Visual Flip 3D estilo SketchUp moderno (Barra T / Shift+M): Planos Rojo/Verde/Azul en vivo, Clic voltea, Arrastrar y soltar refleja con imán, Ctrl Copia (+), Alt Instancia, L Ejes Locales/Globales"""
 
     bl_idname = "sketch_mode.flip_planes"
     bl_label = "Planos de Simetría Flip 3D"
@@ -535,8 +550,9 @@ class SKETCH_OT_flip_planes(bpy.types.Operator):
         description="Duplicar una copia reflejada conservando el original (tecla Ctrl)",
         default=False,
     )
+    linked: bpy.props.BoolProperty(name="Instancia vinculada (Alt)", default=False, options={'SKIP_SAVE'})
     use_global_axes: bpy.props.BoolProperty(
-        name="Ejes Globales / Trabajo (Alt)",
+        name="Ejes Globales / Trabajo (L)",
         description="Alinear los 3 planos de color a los Ejes Globales / Sketch Axes en vez de los locales del Grupo",
         default=False,
     )
@@ -552,6 +568,9 @@ class SKETCH_OT_flip_planes(bpy.types.Operator):
             return False
 
         if mode == "ELEMENTS" and edit_obj is not None:
+            if self.linked:
+                self.report({'WARNING'}, "Para crear una instancia selecciona un grupo cerrado")
+                return False
             inv_m = get_effective_world_matrix(edit_obj).inverted_safe()
             piv_loc = inv_m @ pw
             n_loc = (inv_m.to_3x3() @ nw_u).normalized()
@@ -570,9 +589,9 @@ class SKETCH_OT_flip_planes(bpy.types.Operator):
         if mode == "GROUPS" and groups:
             result_groups = []
             for grp in groups:
-                res_g = _apply_world_plane_reflection_to_group(context, grp, pw, nw_u, bool(is_copy))
+                res_g = _apply_world_plane_reflection_to_group(context, grp, pw, nw_u, bool(is_copy), self.linked)
                 result_groups.append(res_g)
-            if is_copy and result_groups:
+            if (is_copy or self.linked) and result_groups:
                 for s in list(context.selected_objects):
                     s.select_set(False)
                 for rg in result_groups:
@@ -652,7 +671,7 @@ class SKETCH_OT_flip_planes(bpy.types.Operator):
                 context, mx, my, self.frame_mat, c0, self.half_ext, self.offsets
             )
 
-        badge = "+" if self.copy_mode else ("G" if self.use_global_axes else "")
+        badge = "L" if self.linked else "+" if self.copy_mode else ("G" if self.use_global_axes else "")
         set_overlay_cursor(context, mx, my, tool_key="FLIP", badge=badge)
 
         tris_b, line_b = _render_flip_planes_batches(
@@ -666,20 +685,20 @@ class SKETCH_OT_flip_planes(bpy.types.Operator):
             self.bmax_f,
             self.offsets,
             self.hovered_axis,
-            bool(self.copy_mode),
+            bool(self.copy_mode or self.linked),
         )
         OVERLAY_STATE.extra_3d_tris = tris_b
         OVERLAY_STATE.extra_3d_batches = line_b
         OVERLAY_STATE.typed_prompt = "Flip 3D"
-        OVERLAY_STATE.typed_buffer = "Copia (+)" if self.copy_mode else ("Ejes Globales" if self.use_global_axes else "Voltear")
+        OVERLAY_STATE.typed_buffer = "Instancia vinculada" if self.linked else "Copia (+)" if self.copy_mode else ("Ejes Globales" if self.use_global_axes else "Voltear")
 
         if context.area is not None:
             ax_lbl = {0: "Rojo (X)", 1: "Verde (Y)", 2: "Azul (Z)"}.get(self.hovered_axis, "Apunta a un plano R/G/B")
-            cp_lbl = " [COPIA +]" if self.copy_mode else ""
+            cp_lbl = " [INSTANCIA]" if self.linked else " [COPIA +]" if self.copy_mode else ""
             fr_lbl = " [Ejes Globales]" if self.use_global_axes else " [Ejes Locales]"
             context.area.header_text_set(
                 f"Flip 3D{cp_lbl}{fr_lbl} | Plano: {ax_lbl} | "
-                f"[Clic Plano]: Voltear | [Arrastrar y soltar]: Reflejar con Imán | [Ctrl]: Copia (+) | [Alt]: Local/Global | [X/Y/Z]: Directo"
+                f"[Clic Plano]: Voltear | [Arrastrar y soltar]: Reflejar con Imán | [Ctrl]: Copia (+) | [Alt]: Instancia | [L]: Local/Global | [X/Y/Z]: Directo"
             )
 
     def _reload_assembly(self, context) -> bool:
@@ -712,11 +731,9 @@ class SKETCH_OT_flip_planes(bpy.types.Operator):
         from ..viewport_overlay import get_active_sketch_tool_id
         self.from_flip_tool = get_active_sketch_tool_id(context) == "sketch_mode.flip_tool"
         self.use_global_axes = bool(_FLIP_TOOL_STATE["use_global_axes"])
-        if event.alt and not self.from_flip_tool:
-            self.use_global_axes = not self.use_global_axes
-            _FLIP_TOOL_STATE["use_global_axes"] = self.use_global_axes
-
-        self.copy_mode = bool(event.ctrl) or bool(_FLIP_TOOL_STATE["copy_mode"] if self.from_flip_tool else False)
+        self.linked = bool(event.alt or (self.from_flip_tool and not event.ctrl and _FLIP_TOOL_STATE["linked"]))
+        self.copy_mode = not self.linked and bool(event.ctrl or (self.from_flip_tool and _FLIP_TOOL_STATE["copy_mode"]))
+        _FLIP_TOOL_STATE["linked"] = self.linked
         _FLIP_TOOL_STATE["copy_mode"] = self.copy_mode
 
         if not self._reload_assembly(context):
@@ -795,12 +812,19 @@ class SKETCH_OT_flip_planes(bpy.types.Operator):
             return {'PASS_THROUGH'}
 
         if event.value == 'PRESS' and event.type in {'LEFT_CTRL', 'RIGHT_CTRL'}:
+            self.linked = _FLIP_TOOL_STATE["linked"] = False
             self.copy_mode = not self.copy_mode
             _FLIP_TOOL_STATE["copy_mode"] = self.copy_mode
             self._refresh_flip_overlay(context, *self.last_mouse)
             return {'RUNNING_MODAL'}
 
         if event.value == 'PRESS' and event.type in {'LEFT_ALT', 'RIGHT_ALT'}:
+            self.copy_mode = _FLIP_TOOL_STATE["copy_mode"] = False
+            self.linked = _FLIP_TOOL_STATE["linked"] = not self.linked
+            self._refresh_flip_overlay(context, *self.last_mouse)
+            return {'RUNNING_MODAL'}
+
+        if event.value == 'PRESS' and event.type == 'L':
             self.use_global_axes = not self.use_global_axes
             _FLIP_TOOL_STATE["use_global_axes"] = self.use_global_axes
             _FLIP_TOOL_STATE["custom_offsets"] = [0.0, 0.0, 0.0]
@@ -867,6 +891,7 @@ class SKETCH_OT_flip_planes(bpy.types.Operator):
         self._cleanup(context)
 
     def _cleanup(self, context):
+        _FLIP_TOOL_STATE["linked"] = _FLIP_TOOL_STATE["copy_mode"] = False
         OVERLAY_STATE.clear()
         if context.area is not None:
             context.area.header_text_set(None)

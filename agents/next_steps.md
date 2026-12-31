@@ -1,11 +1,11 @@
 # BlendSketch — Plan de Continuación (`next_steps.md`)
 
-> **Base v1.10.16 (L3 en revisión de fuentes)** · 2026-12-31. Conservar v1.10.14 como referencia.
+> **Base v1.10.17 (L3 y L4 en revisión de fuentes)** · 2026-12-31. Conservar v1.10.14 como referencia.
 > Leer [agents.md](agents.md), [progress.md](progress.md) y [render_engine_spec.md](render_engine_spec.md).
 
 ## Nuevo plan prioritario · Fase L (`L1`–`L6`, solicitudes del usuario)
 
-L1 y L2 están completadas. Continuar con **L3 en v1.10.16**. Después siguen L4–L6 y las verificaciones anteriores del teclado físico, Fase 3 y Blender 4.2.
+L1 y L2 están completadas. Validar **L3 y L4 con el nuevo núcleo**. Después siguen L5–L6 y las verificaciones anteriores del teclado físico, Fase 3 y Blender 4.2.
 
 ### L1 completada (`v1.10.14`) · Limpieza de interfaz, nombres, atajos y entrada a grupos
 - [x] **Quitar prefijo `Sketch `** de los nombres visibles de herramientas (`Bevel`, `Line`, `Move / Array`, etc.) sincronizando `SKETCH_WORKSPACE_TOOL_LABELS` y sus keymaps.
@@ -27,11 +27,15 @@ Fuentes reconstruidas y publicadas en rama separada. No marcar completada hasta 
 - [ ] **Planos de Corte (`Section Plane`):** guardarlos dentro del grupo abierto, facilitar selección/borrado y añadir bloqueo de eje con `X`/`Y`/`Z` y flechas `↑`/`→`/`←` al colocarlos (estilo SketchUp).
 - [ ] **Cotas 3D (`Dimensions`):** color negro por defecto y visibilidad en el Outliner bajo el nombre `SketchMeasure` (dentro de su grupo).
 
-### L4 (`v1.10.17`) · Dibujo, Selección y Mirror vinculado
-- [ ] **Círculo de 2 puntos (diámetro estilo Rhino) y retirar `Polygon`:** quitar `Polygon` redundante de la barra T y menús (manteniendo `Np` en `Circle`) y sustituirlo por Círculo de 2 puntos (desde el punto clicado al punto opuesto, con medida exacta y lados).
-- [ ] **Rectángulo (`B`) desde el centro con `Ctrl`:** permitir crear planos/rectángulos desde el centro como en SketchUp (coordinando la convivencia con la suspensión temporal de imanes de K11).
-- [ ] **`Select` con `Circle / Spray` y `Lasso`:** añadir modos de selección circular y por lazo iguales a los de Blender.
-- [ ] **`Alt` en Mirror (`Flip 3D`) → modo instancia:** al pulsar `Alt` crear instancia vinculada igual que en Move (reubicando el cambio Local/Global de Flip a otra tecla sin colisión).
+### L4 (`v1.10.17`) · Dibujo, selección y Mirror vinculado
+
+Cambios implementados en las fuentes. Lista pendiente de verificación con el núcleo real en Blender.
+
+- [ ] Compilar Rust, ejecutar la regresión `stroke_targets_respect_clips_and_leave_the_graph_untouched`, renovar el módulo nativo y correr `test_blender_v11016.py`, `test_blender_v11017.py`, las suites históricas y los cuatro controles offline.
+- [ ] En Shift+A buscar diámetro. Probar dos extremos, medida exacta, lados, F9 y polígonos con `6p` en Circle. Repetir `--add-menu` y `--draw`.
+- [ ] En B probar Ctrl antes y después del anclaje, medidas totales, Shift cuadrado y Alt temporal sobre una cara densa. Mantener el inicio de rectángulo rotado con Alt+clic. Repetir `--rectangle-snap`.
+- [ ] Probar Caja, Circle / Spray y Lazo en distintos niveles, con rueda, Shift, Ctrl, Esc, Undo/Redo, cortes, vértices, geometría oculta y Alt+Z. Revisar caras cóncavas y grupos solapados.
+- [ ] En Shift+M comparar Ctrl y Alt al editar la copia. Probar L, Esc y padres con escala no uniforme. Revisar la geometría suelta y grupos anidados antes de empaquetar.
 
 ### L5 (`v1.10.18`) · Conversión `Blender ↔ BlendSketch` y desactivación limpia
 - [ ] **Corregir bug de desactivación/reactivación:** al desactivar el addon, convertir los modelos a objetos nativos de Blender de forma limpia e irreversible (eliminando blobs/flags CAD para evitar el modo wireframe y la reversión al estado previo tras editar en Edit Mode).
@@ -192,7 +196,7 @@ I1 a I6c pasaron las pruebas automáticas en 5.2. Los eventos de ventana no sust
 
 ### Base de trabajo
 
-1. Partir de la rama `codex/v1.10.16-l3` en v1.10.16; verificar L3 antes de L4 y conservar las suites históricas, incluyendo `test_blender_v11015.py`, `test_blender_v11014.py`, `viewport_workspace.py`, `test_blender_v1108.py`, `test_blender_v11011.py`, `test_blender_v11012.py`, `test_blender_v11013.py`, `viewport_transform_precision.py`, `viewport_scale_precision.py` y `viewport_add_menu.py`. Mantener el trabajo local hasta nueva indicación.
+1. Partir de la rama `codex/v1.10.17-l4` en v1.10.17, verificar L3 y L4 antes de L5 y conservar las suites históricas, incluyendo `test_blender_v11015.py`, `test_blender_v11014.py`, `viewport_workspace.py`, `test_blender_v1108.py`, `test_blender_v11011.py`, `test_blender_v11012.py`, `test_blender_v11013.py`, `viewport_transform_precision.py`, `viewport_scale_precision.py` y `viewport_add_menu.py`. Mantener las versiones en ramas separadas de main.
 2. Con Blender 5.2, `.\build.ps1` ejecuta 91 pruebas Rust y 33 suites Blender en la v1.10.15. Probar el ZIP con `python tests/run_viewport_qa.py --install-only`. Los recorridos sin argumentos y con `--mouse` abren ventanas. Respetar la preferencia del usuario de usar el monitor 2.
 3. Si hay Blender 4.2, apuntar `BLENDER_EXE` a su ejecutable, repetir `--install-only` y ejecutar las suites v182 y v190–v194 en segundo plano. Registrar versión y resultados. No deducir compatibilidad a partir de Blender 4.4.3.
 4. En el perfil habitual, revisar la selección por caja, el menú radial, Mirror con Ctrl, el panel inferior izquierdo y el sombreado de polígonos. Comparar el panel con F9 en la misma esquina. Comprobar el rechazo de un radio insuficiente sin perder la operación previa.
