@@ -46,7 +46,7 @@ class SKETCH_OT_clear_dimensions(bpy.types.Operator):
 
 
 class SKETCH_OT_add_dimension(bpy.types.Operator):
-    """Cotas Arquitectónicas 3D (`Sketch Dimensions` — Alt+D): 3 clics (Punto 1 -> Punto 2 -> Separación de Cota o medida VCB + Enter)"""
+    """Cotas Arquitectónicas 3D (`Dimensions` — Alt+Shift+D): 3 clics (Punto 1 -> Punto 2 -> Separación de Cota o medida VCB + Enter)"""
 
     bl_idname = "sketch_mode.add_dimension"
     bl_label = "Acotar Distancia 3D (Dimension)"
@@ -84,7 +84,7 @@ class SKETCH_OT_add_dimension(bpy.types.Operator):
                 update_overlay_from_snap(snap, start_pt=None, axis_locked=False, typed_buffer="")
             OVERLAY_STATE.extra_3d_batches = []
             if context.area is not None:
-                context.area.header_text_set("Sketch Dimensions (Paso 1/3): Haz clic en el 1er punto de la Cota")
+                context.area.header_text_set("Dimensions (Paso 1/3): Haz clic en el 1er punto de la Cota")
             return
 
         if self.step == 1:
@@ -95,7 +95,7 @@ class SKETCH_OT_add_dimension(bpy.types.Operator):
             OVERLAY_STATE.extra_3d_batches = [([self.pt1_w, self.pt2_w], (1.0, 0.88, 0.24, 0.95), 2.4)]
             if context.area is not None:
                 context.area.header_text_set(
-                    f"Sketch Dimensions (Paso 2/3): Haz clic en el 2do punto | Medida: {span:.4f} m"
+                    f"Dimensions (Paso 2/3): Haz clic en el 2do punto | Medida: {span:.4f} m"
                 )
             return
 
@@ -137,11 +137,12 @@ class SKETCH_OT_add_dimension(bpy.types.Operator):
         OVERLAY_STATE.snap_kind = "MIDPOINT"
         OVERLAY_STATE.label = f"{seg_len:.3f} m"
         OVERLAY_STATE.typed_prompt = "Separación Cota"
+        OVERLAY_STATE.measurement = ("Separación", f"{perp_off.length:.4f} m")
         OVERLAY_STATE.typed_buffer = self.typed_buffer
         OVERLAY_STATE.extra_3d_batches = [(prev_lines, (1.0, 0.88, 0.24, 0.98), 2.2)]
         if context.area is not None:
             context.area.header_text_set(
-                f"Sketch Dimensions (Paso 3/3): Cota = {seg_len:.3f} m | Desfase: {perp_off.length:.3f} m | [Clic o Desfase+Enter]: Fijar Cota"
+                f"Dimensions (Paso 3/3): Cota = {seg_len:.3f} m | Desfase: {perp_off.length:.3f} m | [Clic o Desfase+Enter]: Fijar Cota"
             )
 
     def invoke(self, context, event):
@@ -157,6 +158,7 @@ class SKETCH_OT_add_dimension(bpy.types.Operator):
 
         OVERLAY_STATE.clear()
         OVERLAY_STATE.modal_active = True
+        OVERLAY_STATE.track_measurement(context, event)
         self._refresh(context, mx, my)
         if event.type == 'LEFTMOUSE' and event.value == 'PRESS':
             self.step = 1
@@ -166,6 +168,8 @@ class SKETCH_OT_add_dimension(bpy.types.Operator):
         return {'RUNNING_MODAL'}
 
     def modal(self, context, event):
+        if event.type == 'MOUSEMOVE':
+            OVERLAY_STATE.track_measurement(context, event)
         if context.area is not None:
             context.area.tag_redraw()
         if event.type in NAVIGATION_EVENTS:
@@ -193,6 +197,7 @@ class SKETCH_OT_add_dimension(bpy.types.Operator):
                     self._cleanup(context)
                     return res
                 self.typed_buffer = ""
+                OVERLAY_STATE.typed_buffer = ""
                 return {'RUNNING_MODAL'}
 
         if event.type == 'MOUSEMOVE':

@@ -498,6 +498,45 @@ mod tests {
         Ids::from([*g.edges.keys().next().unwrap()])
     }
     #[test]
+    fn normals_only_selected_components_then_all() {
+        use crate::{operations::recalculate_normals, selection::SelectionSet};
+        let mut g = cube();
+        let x = DVec3::X * 4.;
+        add_sticky_polyline(&mut g, &[x, x + DVec3::X, x + DVec3::X + DVec3::Y, x + DVec3::Y], true, true);
+        let base = g.faces.values().find(|f| g.vertices[&f.outer_loop[0]].x > 3.).unwrap().id;
+        push_pull_face(&mut g, base, 1.).unwrap();
+        let mut sel = SelectionSet::default();
+        assert_eq!(recalculate_normals(&mut g, &sel).1, 2);
+        let faces = g.faces.keys().copied().collect::<Vec<_>>();
+        g.set_face_material(faces[0], 5);
+        let initial = g.flipped_cycles.clone();
+        reverse_faces_orientation(&mut g, &faces);
+        sel.faces.insert(faces[0]);
+        assert_eq!(recalculate_normals(&mut g, &sel), (6, 1, 0, 0));
+        assert_eq!(recalculate_normals(&mut g, &sel), (0, 1, 0, 0));
+        sel.clear();
+        assert_eq!(recalculate_normals(&mut g, &sel), (6, 2, 0, 0));
+        assert_eq!(initial, g.flipped_cycles);
+        assert_eq!(g.get_face_material(faces[0]), 5);
+    }
+
+    #[test]
+    fn normals_open_anchor_and_nonmanifold() {
+        use crate::{operations::recalculate_normals, selection::SelectionSet};
+        let mut g = square();
+        let mut sel = SelectionSet::default();
+        sel.edges = first(&g);
+        let face = *g.faces.keys().next().unwrap();
+        reverse_faces_orientation(&mut g, &[face]);
+        let before = g.flipped_cycles.clone();
+        assert_eq!(recalculate_normals(&mut g, &sel), (0, 0, 1, 0));
+        let edge = g.edges.values_mut().next().unwrap();
+        edge.adjacent_faces.extend([face, face]);
+        assert_eq!(recalculate_normals(&mut g, &sel), (0, 0, 0, 1));
+        assert_eq!(before, g.flipped_cycles);
+    }
+
+    #[test]
     fn world_measurements_and_slot() {
         let mut g = square();
         let fid = *g.faces.keys().next().unwrap();

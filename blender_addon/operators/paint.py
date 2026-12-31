@@ -124,7 +124,7 @@ class SKETCH_OT_paint_bucket(bpy.types.Operator):
     """Bote de Pintura (`Paint Bucket` — Atajo K): Clic pinta cara o superficie curva, Alt muestrea (Cuentagotas), Ctrl pinta caras conectadas, Shift reemplaza material similar"""
 
     bl_idname = "sketch_mode.paint_bucket"
-    bl_label = "Sketch Paint Bucket"
+    bl_label = "Paint Bucket"
     bl_options = {'REGISTER', 'UNDO'}
 
     action_mode: bpy.props.EnumProperty(

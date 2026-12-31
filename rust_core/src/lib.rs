@@ -1,5 +1,7 @@
 pub mod booleans;
 mod cad;
+mod make_face;
+mod cleanup;
 mod lettering;
 mod exchange;
 pub mod faces;
@@ -7,13 +9,14 @@ pub mod inference;
 pub mod mesher;
 pub mod operations;
 pub mod selection;
+mod vertex_selection;
 pub mod topology;
 
 use booleans::{
     compute_solid_info, evaluate_solid_boolean_pair, intersect_faces_in_graph,
     soften_edges_by_angle,
 };
-use glam::{DMat4, DVec2, DVec3};
+use glam::{DMat3, DMat4, DVec2, DVec3};
 use inference::{
     solve_snap_multi, solve_snap_query, SceneSnapTarget, SnapQueryParams, SnapResult,
     SnapSpatialIndex,
@@ -30,7 +33,8 @@ use operations::{
     compute_selection_offset_polylines, compute_three_point_arc_full, compute_two_point_arc_full,
     divide_edge_equal_segments, extract_connected_volume_by_face,
     extract_vertex_subset_to_new_graph, get_selection_offset_frame, graph_bounds_local,
-    inspect_multi_push_pull_target, orient_connected_faces, paint_faces_in_graph, pick_face_by_ray,
+    inspect_multi_push_pull_target, measure_world_spans_in_graph, orient_connected_faces,
+    paint_faces_in_graph, pick_face_by_ray,
     preview_divide_edge_points, preview_follow_me_lines, preview_mirror_selection_lines,
     preview_move_selection_lines, preview_multi_push_pull_lines, preview_rotate_selection_lines,
     preview_scale_selection_lines, push_pull_face_ex, resolve_selection_follow_me_path,
@@ -227,6 +231,50 @@ impl SketchKernel {
             entry.graph.edges.len(),
             entry.graph.faces.len(),
         ))
+    }
+
+    /// Return the diagnostic even when no edits are enabled. Never mutate on preview.
+    #[pyo3(signature=(ctx_id, model_matrix, tolerance=0.001, selected_only=false, duplicates=false,
+        degenerate=false, tiny=false, gaps=false, preview=true, clip_planes=None))]
+    fn clean_up(
+        &mut self, ctx_id: u64, model_matrix: [f64; 16], tolerance: f64, selected_only: bool,
+        duplicates: bool, degenerate: bool, tiny: bool, gaps: bool, preview: bool,
+        clip_planes: Option<Vec<([f64; 3], [f64; 3])>>,
+    ) -> PyResult<cleanup::Report> {
+        let entry = self.contexts.get_mut(&ctx_id)
+            .ok_or_else(|| PyValueError::new_err("Grupo no disponible"))?;
+        let planes = mesher::normalized_planes(clip_planes.as_deref().unwrap_or_default());
+        let options = cleanup::Options { selected_only, duplicates, degenerate, tiny, gaps };
+        let plan = cleanup::plan(&entry.graph, &entry.selection,
+            DMat4::from_cols_array(&model_matrix), tolerance, options, &planes)
+            .map_err(PyValueError::new_err)?;
+        if !preview && plan.report.0["applied"] > 0 {
+            entry.graph = plan.graph;
+            entry.bump_revision();
+            entry.selection = plan.selection;
+        }
+        Ok(plan.report)
+    }
+
+    /// All distances are in world meters. Preview leaves the revision and selection intact.
+    #[pyo3(signature = (ctx_id, model_matrix, tolerance=0.0, fill_holes=false, preview=true, clip_planes=None))]
+    fn make_faces(
+        &mut self, ctx_id: u64, model_matrix: [f64; 16], tolerance: f64,
+        fill_holes: bool, preview: bool, clip_planes: Option<Vec<([f64; 3], [f64; 3])>>,
+    ) -> PyResult<make_face::Preview> {
+        let entry = self.contexts.get_mut(&ctx_id)
+            .ok_or_else(|| PyValueError::new_err("Grupo no disponible"))?;
+        let planes = mesher::normalized_planes(clip_planes.as_deref().unwrap_or_default());
+        let plan = make_face::plan(&entry.graph, &entry.selection,
+            DMat4::from_cols_array(&model_matrix), tolerance, fill_holes, &planes)
+            .map_err(PyValueError::new_err)?;
+        if !preview && !plan.faces.is_empty() {
+            entry.graph = plan.graph;
+            entry.selection.clear();
+            entry.bump_revision();
+            entry.selection.faces = plan.faces;
+        }
+        Ok(plan.preview)
     }
 
     fn add_segment(&mut self, ctx_id: u64, p1: [f64; 3], p2: [f64; 3]) -> PyResult<usize> {
@@ -752,7 +800,10 @@ impl SketchKernel {
         snap_mask=127,
         snap_radius_px=14.0,
         hover_refs=None,
-        custom_axis_dir=None
+        custom_axis_dir=None,
+        drawing_plane=false,
+        rectangle=false,
+        rectangle_plane=None
     ))]
     fn solve_snap_scene(
         &mut self,
@@ -769,6 +820,9 @@ impl SketchKernel {
         snap_radius_px: f64,
         hover_refs: Option<Vec<[f64; 3]>>,
         custom_axis_dir: Option<[f64; 3]>,
+        drawing_plane: bool,
+        rectangle: bool,
+        rectangle_plane: Option<[[f64; 3]; 2]>,
     ) -> SnapResult {
         for &(cid, _, _) in &scene_instances {
             if let Some(entry) = self.contexts.get_mut(&cid) {
@@ -809,7 +863,13 @@ impl SketchKernel {
             }
         }
 
-        solve_snap_multi(&targets, &params)
+        if rectangle {
+            inference::solve_rectangle(&targets, params, rectangle_plane)
+        } else if drawing_plane {
+            inference::solve_on_plane(&targets, params)
+        } else {
+            solve_snap_multi(&targets, &params)
+        }
     }
 
     /// Fusiona/explota un contexto hijo `src_ctx_id` dentro de `dst_ctx_id` aplicando `rel_matrix_cols16`
@@ -965,7 +1025,9 @@ impl SketchKernel {
 
     /// Exporta pares de puntos 3D de aristas reales ocultas o suavizadas (`SOFT | USER_HIDDEN`, sin diagonales `HIDDEN`)
     /// para visualizarlas como líneas punteadas en Rayos-X (`Alt+Z`) o al usar `Ctrl+Shift` en el Borrador.
-    fn export_hidden_soft_wires(&self, ctx_id: u64) -> PyResult<Vec<[f32; 3]>> {
+    #[pyo3(signature = (ctx_id, clip_planes=None))]
+    fn export_hidden_soft_wires(&self, ctx_id: u64, clip_planes: Option<Vec<([f64; 3], [f64; 3])>>) -> PyResult<Vec<[f32; 3]>> {
+        let planes = mesher::normalized_planes(clip_planes.as_deref().unwrap_or_default());
         let entry = self
             .contexts
             .get(&ctx_id)
@@ -981,8 +1043,9 @@ impl SketchKernel {
             }
             let p1 = entry.graph.vertices[&edge.v1];
             let p2 = entry.graph.vertices[&edge.v2];
-            wires.push([p1.x as f32, p1.y as f32, p1.z as f32]);
-            wires.push([p2.x as f32, p2.y as f32, p2.z as f32]);
+            if let Some((a, b)) = mesher::clip_segment_by_planes(p1, p2, &planes) {
+                wires.extend([a.as_vec3().to_array(), b.as_vec3().to_array()]);
+            }
         }
         Ok(wires)
     }
@@ -1348,6 +1411,18 @@ impl SketchKernel {
         Ok(count)
     }
 
+    fn recalculate_normals(&mut self, ctx_id: u64) -> PyResult<(usize, usize, usize, usize)> {
+        let e = self.contexts.get_mut(&ctx_id)
+            .ok_or_else(|| PyValueError::new_err("Contexto inexistente"))?;
+        let result = operations::recalculate_normals(&mut e.graph, &e.selection);
+        // Only winding changed. The topology and the current selection stay valid.
+        if result.0 > 0 {
+            e.revision += 1;
+            e.snap_index = None;
+        }
+        Ok(result)
+    }
+
     fn orient_faces(&mut self, ctx_id: u64, seed_face_id: u64) -> PyResult<usize> {
         let entry = self
             .contexts
@@ -1500,6 +1575,52 @@ impl SketchKernel {
         )
     }
 
+    #[pyo3(signature = (ctx_id, clip_planes=None))]
+    fn export_control_vertices(
+        &self, ctx_id: u64, clip_planes: Option<Vec<([f64; 3], [f64; 3])>>,
+    ) -> (Vec<[f32; 3]>, Vec<[f32; 3]>) {
+        let mut groups = (Vec::new(), Vec::new());
+        if let Some(entry) = self.contexts.get(&ctx_id) {
+            let planes = mesher::normalized_planes(clip_planes.as_deref().unwrap_or_default());
+            for (id, p) in selection::control_vertices(&entry.graph, &planes) {
+                let dest = if entry.selection.vertices.contains(&id) { &mut groups.1 } else { &mut groups.0 };
+                dest.push(p.as_vec3().to_array());
+            }
+        }
+        groups
+    }
+
+    fn select_control_vertices(
+        &mut self, ctx_id: u64, view_proj: [f64; 16], model_matrix: [f64; 16],
+        viewport: [f64; 2], min_px: [f64; 2], max_px: [f64; 2], radius: f64,
+        mode: &str, clip_planes: Vec<([f64; 3], [f64; 3])>,
+    ) -> usize {
+        let Some(entry) = self.contexts.get_mut(&ctx_id) else { return 0; };
+        selection::select_controls(
+            &entry.graph, &mut entry.selection,
+            DMat4::from_cols_array(&view_proj) * DMat4::from_cols_array(&model_matrix),
+            DVec2::from_array(viewport), DVec2::from_array(min_px), DVec2::from_array(max_px),
+            radius, mode, &mesher::normalized_planes(&clip_planes),
+        )
+    }
+
+    #[pyo3(signature = (ctx_id, model_matrix, action, clip_planes=None, hidden=false))]
+    fn expand_controls(
+        &mut self, ctx_id: u64, model_matrix: [f64; 16], action: &str,
+        clip_planes: Option<Vec<([f64; 3], [f64; 3])>>, hidden: bool,
+    ) -> PyResult<usize> {
+        let entry = self.contexts.get_mut(&ctx_id)
+            .ok_or_else(|| PyValueError::new_err("Grupo no disponible"))?;
+        let planes = mesher::normalized_planes(clip_planes.as_deref().unwrap_or_default());
+        let ids = vertex_selection::query(
+            &entry.graph, &entry.selection.vertices, DMat4::from_cols_array(&model_matrix),
+            action, &planes, hidden,
+        ).map_err(PyValueError::new_err)?;
+        entry.selection.clear();
+        entry.selection.vertices = ids;
+        Ok(entry.selection.vertices.len())
+    }
+
     fn get_selected_vertices(&self, ctx_id: u64) -> Vec<u64> {
         let Some(entry) = self.contexts.get(&ctx_id) else {
             return Vec::new();
@@ -1603,33 +1724,57 @@ impl SketchKernel {
         Ok(())
     }
 
-    #[pyo3(signature = (ctx_id, pivot_local, scale_xyz, custom_dir_local=None))]
+    #[pyo3(signature = (ctx_id, model_matrix, dirs_world, selected_only=true))]
+    fn measure_world_spans(
+        &self,
+        ctx_id: u64,
+        model_matrix: [f64; 16],
+        dirs_world: Vec<[f64; 3]>,
+        selected_only: bool,
+    ) -> Option<Vec<(f64, f64)>> {
+        let entry = self.contexts.get(&ctx_id)?;
+        let dirs: Vec<DVec3> = dirs_world.into_iter().map(DVec3::from_array).collect();
+        measure_world_spans_in_graph(
+            &entry.graph,
+            if selected_only { Some(&entry.selection) } else { None },
+            DMat4::from_cols_array(&model_matrix),
+            &dirs,
+        )
+    }
+
+    #[pyo3(signature = (ctx_id, pivot_local, scale_xyz, custom_dir_local=None, whole=false, linear_local=None))]
     fn preview_scale_selection(
         &self,
         ctx_id: u64,
         pivot_local: [f64; 3],
         scale_xyz: [f64; 3],
         custom_dir_local: Option<[f64; 3]>,
+        whole: bool,
+        linear_local: Option<[f64; 9]>,
     ) -> Vec<[f32; 3]> {
         let Some(entry) = self.contexts.get(&ctx_id) else {
             return Vec::new();
         };
+        let mut all = SelectionSet::default();
+        if whole { select_all_elements(&entry.graph, &mut all, true); }
         preview_scale_selection_lines(
             &entry.graph,
-            &entry.selection,
+            if whole { &all } else { &entry.selection },
             DVec3::from_array(pivot_local),
             DVec3::from_array(scale_xyz),
             custom_dir_local.map(DVec3::from_array),
+            linear_local.map(|a| DMat3::from_cols_array(&a)),
         )
     }
 
-    #[pyo3(signature = (ctx_id, pivot_local, scale_xyz, custom_dir_local=None))]
+    #[pyo3(signature = (ctx_id, pivot_local, scale_xyz, custom_dir_local=None, linear_local=None))]
     fn apply_scale_selection(
         &mut self,
         ctx_id: u64,
         pivot_local: [f64; 3],
         scale_xyz: [f64; 3],
         custom_dir_local: Option<[f64; 3]>,
+        linear_local: Option<[f64; 9]>,
     ) -> PyResult<()> {
         let entry = self
             .contexts
@@ -1641,6 +1786,7 @@ impl SketchKernel {
             DVec3::from_array(pivot_local),
             DVec3::from_array(scale_xyz),
             custom_dir_local.map(DVec3::from_array),
+            linear_local.map(|a| DMat3::from_cols_array(&a)),
         )
         .map_err(PyValueError::new_err)?;
         entry.bump_revision();
@@ -2244,14 +2390,16 @@ impl SketchKernel {
     }
 
     #[allow(clippy::type_complexity)]
-    fn export_selection_overlay(&self, ctx_id: u64) -> (Vec<[f32; 3]>, Vec<[f32; 3]>) {
+    #[pyo3(signature = (ctx_id, clip_planes=None))]
+    fn export_selection_overlay(&self, ctx_id: u64, clip_planes: Option<Vec<([f64; 3], [f64; 3])>>) -> (Vec<[f32; 3]>, Vec<[f32; 3]>) {
         let Some(entry) = self.contexts.get(&ctx_id) else {
             return (Vec::new(), Vec::new());
         };
         if entry.selection.is_empty() {
             return (Vec::new(), Vec::new());
         }
-        export_selection_buffers(&entry.graph, &entry.selection)
+        let planes = mesher::normalized_planes(clip_planes.as_deref().unwrap_or_default());
+        export_selection_buffers(&entry.graph, &entry.selection, &planes)
     }
 
     fn export_mesh(

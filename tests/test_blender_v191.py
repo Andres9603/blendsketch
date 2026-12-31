@@ -83,7 +83,9 @@ def geometry():
     assert ops.scale_cage(operation_source=cage, factor=3, center_pivot=True, shift_held=True) == ok
     bounds("Geometry",(-1,-1,0),(5,2,0))
     undo()
-    assert ops.scale_selection(operation_source=scale, factor=0) == cancel
+    assert ops.scale_selection(operation_source=scale, factor=0, axis_mode='UNIFORME', pivot=(2,.5,1)) == ok
+    bounds("Geometry",(1,0,1),(3,1,1))
+    undo()
     assert ops.rotate_array(operation_source=scale, angle=1, rotation_axis=(0,0,0)) == cancel
     bounds("Geometry",(1,0,0),(3,1,0))
     h.exit_all_sketch_contexts(ctx)
@@ -106,13 +108,14 @@ def groups():
         siblings = sorted(original.parent.children, key=lambda o:o.matrix_world.translation.x)
         assert len(siblings)==count+1
         for i, item in enumerate(siblings):
-            assert item.data == original.data and len(item.children)==1
-            assert item.children[0].data == original.children[0].data
+            assert (item.data == original.data) == (i == 0) and len(item.children)==1
+            assert (item.children[0].data == original.children[0].data) == (i == 0)
             assert (item.matrix_world.translation - Vector((12+step*i,2,0))).length < 1e-5
         undo()
     assert ops.rotate_array(operation_source=token, pivot=(10,2,0), rotation_axis=(0,0,1),
                             angle=math.pi, copy_mode=True, array_count=2, array_mode='DIV') == ok
     places = {tuple(round(x,4) for x in o.matrix_world.translation) for o in bpy.data.objects["Parent"].children}
+    assert len({o.data for o in bpy.data.objects["Parent"].children}) == 3
     assert places == {(12,2,0),(10,4,0),(8,2,0)}, places
     undo()
     assert ops.scale_selection(operation_source=token, factor=2, pivot=(10,2,0), axis_mode='X') == ok

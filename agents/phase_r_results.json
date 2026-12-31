@@ -1,0 +1,787 @@
+{
+  "combined": {
+    "blender": "5.2.0 LTS",
+    "packages": {
+      "sketch_mode_core": [
+        "1.9.4",
+        "1d5f2e3effa39639390ee36ac22f5a9e3984fd837d241fc87daef8717c0a8d6e"
+      ],
+      "sketch_engine": [
+        "0.5.16",
+        "0b3c2bf6016c2370e01bf7c13fda6f4a2493fd4e4259a724c83d9d9f90ae5d33"
+      ]
+    },
+    "frames": [
+      {
+        "frame": "workbench_object",
+        "counts": [
+          8,
+          12,
+          6
+        ],
+        "mode": "OBJECT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "workbench_edit",
+        "counts": [
+          8,
+          12,
+          6
+        ],
+        "mode": "EDIT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "workbench_preview",
+        "counts": [
+          8,
+          12,
+          6
+        ],
+        "mode": "EDIT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [
+          "MESH_OT_loopcut_slide"
+        ],
+        "overlays": true
+      },
+      {
+        "frame": "workbench_cancel",
+        "counts": [
+          8,
+          12,
+          6
+        ],
+        "mode": "EDIT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "workbench_cut",
+        "counts": [
+          12,
+          20,
+          10
+        ],
+        "mode": "EDIT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "workbench_xray",
+        "counts": [
+          12,
+          20,
+          10
+        ],
+        "mode": "EDIT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "workbench_wire",
+        "counts": [
+          12,
+          20,
+          10
+        ],
+        "mode": "OBJECT",
+        "wire": true,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "workbench_filtered",
+        "counts": [
+          12,
+          20,
+          10
+        ],
+        "mode": "OBJECT",
+        "wire": true,
+        "threshold": 0.9900000095367432,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "workbench_hidden",
+        "counts": [
+          12,
+          20,
+          10
+        ],
+        "mode": "OBJECT",
+        "wire": true,
+        "threshold": 0.9900000095367432,
+        "operators": [],
+        "overlays": false
+      },
+      {
+        "frame": "sketch_engine_object",
+        "counts": [
+          8,
+          12,
+          6
+        ],
+        "mode": "OBJECT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "sketch_engine_edit",
+        "counts": [
+          8,
+          12,
+          6
+        ],
+        "mode": "EDIT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "sketch_engine_preview",
+        "counts": [
+          8,
+          12,
+          6
+        ],
+        "mode": "EDIT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [
+          "MESH_OT_loopcut_slide"
+        ],
+        "overlays": true
+      },
+      {
+        "frame": "sketch_engine_cancel",
+        "counts": [
+          8,
+          12,
+          6
+        ],
+        "mode": "EDIT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "sketch_engine_cut",
+        "counts": [
+          12,
+          20,
+          10
+        ],
+        "mode": "EDIT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "sketch_engine_xray",
+        "counts": [
+          12,
+          20,
+          10
+        ],
+        "mode": "EDIT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "sketch_engine_wire",
+        "counts": [
+          12,
+          20,
+          10
+        ],
+        "mode": "OBJECT",
+        "wire": true,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "sketch_engine_filtered",
+        "counts": [
+          12,
+          20,
+          10
+        ],
+        "mode": "OBJECT",
+        "wire": true,
+        "threshold": 0.9900000095367432,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "sketch_engine_hidden",
+        "counts": [
+          12,
+          20,
+          10
+        ],
+        "mode": "OBJECT",
+        "wire": true,
+        "threshold": 0.9900000095367432,
+        "operators": [],
+        "overlays": false
+      }
+    ],
+    "preview_pixels": {
+      "workbench": {
+        "yellow": 1452,
+        "blue": 0
+      },
+      "sketch_engine": {
+        "yellow": 0,
+        "blue": 1180
+      }
+    }
+  },
+  "reverse": {
+    "blender": "5.2.0 LTS",
+    "packages": {
+      "sketch_engine": [
+        "0.5.16",
+        "0b3c2bf6016c2370e01bf7c13fda6f4a2493fd4e4259a724c83d9d9f90ae5d33"
+      ],
+      "sketch_mode_core": [
+        "1.9.4",
+        "1d5f2e3effa39639390ee36ac22f5a9e3984fd837d241fc87daef8717c0a8d6e"
+      ]
+    },
+    "frames": [
+      {
+        "frame": "workbench_object",
+        "counts": [
+          8,
+          12,
+          6
+        ],
+        "mode": "OBJECT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "workbench_edit",
+        "counts": [
+          8,
+          12,
+          6
+        ],
+        "mode": "EDIT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "workbench_preview",
+        "counts": [
+          8,
+          12,
+          6
+        ],
+        "mode": "EDIT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [
+          "MESH_OT_loopcut_slide"
+        ],
+        "overlays": true
+      },
+      {
+        "frame": "workbench_cancel",
+        "counts": [
+          8,
+          12,
+          6
+        ],
+        "mode": "EDIT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "workbench_cut",
+        "counts": [
+          12,
+          20,
+          10
+        ],
+        "mode": "EDIT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "workbench_xray",
+        "counts": [
+          12,
+          20,
+          10
+        ],
+        "mode": "EDIT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "workbench_wire",
+        "counts": [
+          12,
+          20,
+          10
+        ],
+        "mode": "OBJECT",
+        "wire": true,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "workbench_filtered",
+        "counts": [
+          12,
+          20,
+          10
+        ],
+        "mode": "OBJECT",
+        "wire": true,
+        "threshold": 0.9900000095367432,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "workbench_hidden",
+        "counts": [
+          12,
+          20,
+          10
+        ],
+        "mode": "OBJECT",
+        "wire": true,
+        "threshold": 0.9900000095367432,
+        "operators": [],
+        "overlays": false
+      },
+      {
+        "frame": "sketch_engine_object",
+        "counts": [
+          8,
+          12,
+          6
+        ],
+        "mode": "OBJECT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "sketch_engine_edit",
+        "counts": [
+          8,
+          12,
+          6
+        ],
+        "mode": "EDIT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "sketch_engine_preview",
+        "counts": [
+          8,
+          12,
+          6
+        ],
+        "mode": "EDIT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [
+          "MESH_OT_loopcut_slide"
+        ],
+        "overlays": true
+      },
+      {
+        "frame": "sketch_engine_cancel",
+        "counts": [
+          8,
+          12,
+          6
+        ],
+        "mode": "EDIT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "sketch_engine_cut",
+        "counts": [
+          12,
+          20,
+          10
+        ],
+        "mode": "EDIT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "sketch_engine_xray",
+        "counts": [
+          12,
+          20,
+          10
+        ],
+        "mode": "EDIT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "sketch_engine_wire",
+        "counts": [
+          12,
+          20,
+          10
+        ],
+        "mode": "OBJECT",
+        "wire": true,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "sketch_engine_filtered",
+        "counts": [
+          12,
+          20,
+          10
+        ],
+        "mode": "OBJECT",
+        "wire": true,
+        "threshold": 0.9900000095367432,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "sketch_engine_hidden",
+        "counts": [
+          12,
+          20,
+          10
+        ],
+        "mode": "OBJECT",
+        "wire": true,
+        "threshold": 0.9900000095367432,
+        "operators": [],
+        "overlays": false
+      }
+    ],
+    "preview_pixels": {
+      "workbench": {
+        "yellow": 1452,
+        "blue": 0
+      },
+      "sketch_engine": {
+        "yellow": 0,
+        "blue": 1180
+      }
+    }
+  },
+  "control": {
+    "blender": "5.2.0 LTS",
+    "packages": {
+      "sketch_engine": [
+        "0.5.16",
+        "0b3c2bf6016c2370e01bf7c13fda6f4a2493fd4e4259a724c83d9d9f90ae5d33"
+      ]
+    },
+    "frames": [
+      {
+        "frame": "workbench_object",
+        "counts": [
+          8,
+          12,
+          6
+        ],
+        "mode": "OBJECT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "workbench_edit",
+        "counts": [
+          8,
+          12,
+          6
+        ],
+        "mode": "EDIT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "workbench_preview",
+        "counts": [
+          8,
+          12,
+          6
+        ],
+        "mode": "EDIT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [
+          "MESH_OT_loopcut_slide"
+        ],
+        "overlays": true
+      },
+      {
+        "frame": "workbench_cancel",
+        "counts": [
+          8,
+          12,
+          6
+        ],
+        "mode": "EDIT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "workbench_cut",
+        "counts": [
+          12,
+          20,
+          10
+        ],
+        "mode": "EDIT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "workbench_xray",
+        "counts": [
+          12,
+          20,
+          10
+        ],
+        "mode": "EDIT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "workbench_wire",
+        "counts": [
+          12,
+          20,
+          10
+        ],
+        "mode": "OBJECT",
+        "wire": true,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "workbench_filtered",
+        "counts": [
+          12,
+          20,
+          10
+        ],
+        "mode": "OBJECT",
+        "wire": true,
+        "threshold": 0.9900000095367432,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "workbench_hidden",
+        "counts": [
+          12,
+          20,
+          10
+        ],
+        "mode": "OBJECT",
+        "wire": true,
+        "threshold": 0.9900000095367432,
+        "operators": [],
+        "overlays": false
+      },
+      {
+        "frame": "sketch_engine_object",
+        "counts": [
+          8,
+          12,
+          6
+        ],
+        "mode": "OBJECT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "sketch_engine_edit",
+        "counts": [
+          8,
+          12,
+          6
+        ],
+        "mode": "EDIT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "sketch_engine_preview",
+        "counts": [
+          8,
+          12,
+          6
+        ],
+        "mode": "EDIT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [
+          "MESH_OT_loopcut_slide"
+        ],
+        "overlays": true
+      },
+      {
+        "frame": "sketch_engine_cancel",
+        "counts": [
+          8,
+          12,
+          6
+        ],
+        "mode": "EDIT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "sketch_engine_cut",
+        "counts": [
+          12,
+          20,
+          10
+        ],
+        "mode": "EDIT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "sketch_engine_xray",
+        "counts": [
+          12,
+          20,
+          10
+        ],
+        "mode": "EDIT",
+        "wire": false,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "sketch_engine_wire",
+        "counts": [
+          12,
+          20,
+          10
+        ],
+        "mode": "OBJECT",
+        "wire": true,
+        "threshold": 1.0,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "sketch_engine_filtered",
+        "counts": [
+          12,
+          20,
+          10
+        ],
+        "mode": "OBJECT",
+        "wire": true,
+        "threshold": 0.9900000095367432,
+        "operators": [],
+        "overlays": true
+      },
+      {
+        "frame": "sketch_engine_hidden",
+        "counts": [
+          12,
+          20,
+          10
+        ],
+        "mode": "OBJECT",
+        "wire": true,
+        "threshold": 0.9900000095367432,
+        "operators": [],
+        "overlays": false
+      }
+    ],
+    "preview_pixels": {
+      "workbench": {
+        "yellow": 1452,
+        "blue": 0
+      },
+      "sketch_engine": {
+        "yellow": 0,
+        "blue": 1180
+      }
+    }
+  }
+}

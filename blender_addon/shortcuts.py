@@ -1,41 +1,54 @@
 import bpy
 
 from .hierarchy import (
-    ARCHITECTURAL_MATERIAL_PRESETS,
+    KERNEL, ensure_sketch_context, save_edit_history, is_sketch_group_locked,
     can_explode_sketch_group,
-    get_context_breadcrumb,
+    get_context_breadcrumb, get_current_view3d_tool_id,
     get_editing_context_object,
     is_sketch_group,
+    link_group_data,
+    section_conflict_source,
     is_sketch_section_plane,
     list_scene_component_definitions,
     set_view3d_tool_safe,
 )
 
-# Etiquetas exactas (`bl_label`) de nuestras herramientas `WorkSpaceTool` para inyectar atajos con prioridad #1
+# Etiquetas exactas (`bl_label`) de nuestras herramientas `WorkSpaceTool` visibles en la barra de herramientas
 SKETCH_WORKSPACE_TOOL_LABELS = (
-    "Sketch Select",
-    "Sketch Eraser",
-    "Sketch Paint Bucket",
-    "Sketch Line",
-    "Sketch Rectangle",
-    "Sketch Circle / Polygon",
-    "Sketch Arc",
-    "Sketch Push/Pull",
-    "Sketch Push/Pull Normales",
-    "Sketch Push/Pull Individual",
-    "Sketch Push/Pull Vectorial",
-    "Sketch Follow Me (Sígueme)",
-    "Sketch Offset",
-    "Sketch Move / Array",
-    "Sketch Rotate",
-    "Sketch Scale",
-    "Sketch Flip 3D",
-    "Sketch Tape / Guías",
-    "Sketch Protractor / Ángulos",
-    "Sketch Axes (Ejes 3 Clics)",
-    "Sketch Dimensions (Cotas 3D)",
-    "Sketch Section Plane",
+    "Select",
+    "Eraser",
+    "Paint Bucket",
+    "Freehand",
+    "Rotated Rectangle",
+    "Polygon",
+    "Arc Center",
+    "Arc 3 Points",
+    "Line",
+    "Rectangle",
+    "Circle / Polygon",
+    "Arc",
+    "Push/Pull",
+    "Push/Pull Normales",
+    "Push/Pull Individual",
+    "Push/Pull Vectorial",
+    "Follow Me (Sígueme)",
+    "Offset",
+    "Bevel",
+    "Move / Array",
+    "Rotate",
+    "Scale",
+    "Flip 3D",
+    "Tape / Guías",
+    "Protractor / Ángulos",
+    "Axes (Ejes 3 Clics)",
+    "Dimensions (Cotas 3D)",
+    "Section Plane",
 )
+
+def tool_keymap_name(label):
+    # Keep the pre-L1 keymap names. Blender also has Select, Rotate and Scale.
+    return f"3D View Tool: Object, Sketch {label}"
+
 
 # Especificación ordenada de todos los atajos configurables (Solo activos dentro de un SketchGroup):
 # `(slot_id, label_es, section, kind ("TOOL"|"OP"), target_id, default_key, default_ctrl, default_shift, default_alt, icon)`
@@ -46,27 +59,38 @@ SHORTCUT_SPECS = (
     ("scale_blender", "Escalar Rápido (estilo Blender)", "BLENDER", "OP", "sketch_mode.scale_selection", "S", False, False, False, "CON_SIZELIKE"),
     # 2. Herramientas CAD estilo SketchUp (activan la herramienta en la barra T)
     ("select", "Seleccionar (Herramienta)", "SKETCHUP", "TOOL", "sketch_mode.select_tool", "SPACE", False, False, False, "RESTRICT_SELECT_OFF"),
-    ("eraser", "Borrador (Eraser)", "SKETCHUP", "TOOL", "sketch_mode.eraser_tool", "E", False, False, False, "BRUSH_DATA"),
+    ("eraser", "Borrador (Eraser)", "SKETCHUP", "TOOL", "sketch_mode.eraser_tool", "X", False, False, True, "BRUSH_DATA"),
     ("paint_tool", "Bote de Pintura (Paint Bucket)", "SKETCHUP", "TOOL", "sketch_mode.paint_tool", "K", False, False, False, "MATERIAL"),
     ("move", "Mover 2 Puntos (SketchUp)", "SKETCHUP", "TOOL", "sketch_mode.move_array_tool", "M", False, False, False, "OBJECT_ORIGIN"),
-    ("rotate", "Transportador Rotar (SketchUp)", "SKETCHUP", "TOOL", "sketch_mode.rotate_tool", "Q", False, False, False, "DRIVER_ROTATIONAL_DIFFERENCE"),
+    ("rotate", "Transportador Rotar (SketchUp)", "SKETCHUP", "TOOL", "sketch_mode.rotate_tool", "R", False, True, False, "DRIVER_ROTATIONAL_DIFFERENCE"),
     ("scale_tool", "Herramienta Escalar", "SKETCHUP", "TOOL", "sketch_mode.scale_tool", "S", False, True, False, "FULLSCREEN_ENTER"),
     ("line", "Línea (Lápiz)", "SKETCHUP", "TOOL", "sketch_mode.line_tool", "L", False, False, False, "GREASEPENCIL"),
     ("rectangle", "Rectángulo / Caja", "SKETCHUP", "TOOL", "sketch_mode.rectangle_tool", "B", False, False, False, "MESH_PLANE"),
     ("circle", "Círculo / Polígono", "SKETCHUP", "TOOL", "sketch_mode.circle_tool", "C", False, False, False, "MESH_CIRCLE"),
     ("arc", "Arco 2 Puntos", "SKETCHUP", "TOOL", "sketch_mode.arc_tool", "A", False, False, False, "SPHERECURVE"),
-    ("push_pull", "Empujar / Tirar (Push/Pull Clásico)", "SKETCHUP", "TOOL", "sketch_mode.push_pull_tool", "P", False, False, False, "MOD_SOLIDIFY"),
-    ("push_pull_normals", "Menú Push/Pull (4 modos)", "SKETCHUP", "MENU", "VIEW3D_MT_sketch_push_pull_pie", "P", False, False, True, "ORIENTATION_NORMAL"),
-    ("follow_me", "Sígueme (Follow Me)", "SKETCHUP", "TOOL", "sketch_mode.follow_me_tool", "F", False, False, False, "MOD_ARRAY"),
-    ("flip_planes", "Simetría / Mirror Flip 3D (Planos R/G/B)", "SKETCHUP", "TOOL", "sketch_mode.flip_tool", "F", False, True, False, "MOD_MIRROR"),
-    ("offset", "Equidistancia (Offset)", "SKETCHUP", "TOOL", "sketch_mode.offset_tool", "O", False, False, False, "MOD_SKIN"),
+    ("push_pull", "Empujar / Tirar (Push/Pull Clásico)", "SKETCHUP", "TOOL", "sketch_mode.push_pull_tool", "E", False, False, False, "MOD_SOLIDIFY"),
+    ("push_pull_normals", "Menú Push/Pull (4 modos)", "SKETCHUP", "MENU", "VIEW3D_MT_sketch_push_pull_pie", "E", False, False, True, "ORIENTATION_NORMAL"),
+    ("follow_me", "Sígueme (Follow Me)", "SKETCHUP", "TOOL", "sketch_mode.follow_me_tool", "S", False, False, True, "MOD_ARRAY"),
+    ("flip_planes", "Simetría / Mirror Flip 3D (Planos R/G/B)", "SKETCHUP", "TOOL", "sketch_mode.flip_tool", "M", False, True, False, "MOD_MIRROR"),
+    ("offset", "Equidistancia (Offset)", "SKETCHUP", "TOOL", "sketch_mode.offset_tool", "F", False, False, False, "MOD_SKIN"),
     ("tape", "Cinta Métrica / Guías", "SKETCHUP", "TOOL", "sketch_mode.tape_tool", "T", False, True, False, "DRIVER_DISTANCE"),
     ("protractor_tool", "Transportador de Guías (Protractor)", "SKETCHUP", "TOOL", "sketch_mode.protractor_tool", "Q", False, False, True, "DRIVER_ROTATIONAL_DIFFERENCE"),
-    ("axes_tool", "Ejes Locales 3 Clics (Axes)", "SKETCHUP", "TOOL", "sketch_mode.axes_tool", "X", False, False, True, "EMPTY_AXIS"),
-    ("dimension_tool", "Cotas Arquitectónicas 3D (Dimensions)", "SKETCHUP", "TOOL", "sketch_mode.dimension_tool", "D", False, False, True, "DRIVER_DISTANCE"),
-    ("section_tool", "Plano de Corte (Section Plane)", "SKETCHUP", "TOOL", "sketch_mode.section_tool", "S", False, False, True, "MOD_BOOLEAN"),
+    ("axes_tool", "Ejes Locales 3 Clics (Axes)", "SKETCHUP", "TOOL", "sketch_mode.axes_tool", "X", False, True, True, "EMPTY_AXIS"),
+    ("dimension_tool", "Cotas Arquitectónicas 3D (Dimensions)", "SKETCHUP", "TOOL", "sketch_mode.dimension_tool", "D", False, True, True, "DRIVER_DISTANCE"),
+    ("section_tool", "Plano de Corte (Section Plane)", "SKETCHUP", "TOOL", "sketch_mode.section_tool", "S", False, True, True, "MOD_BOOLEAN"),
     # 3. Edición, Selección Avanzada y Jerarquía de Grupos
+    ("add_menu", "Añadir geometría", "GROUP", "ADD_MENU", "VIEW3D_MT_sketch_add", "A", False, True, False, "ADD"),
+    ("edit_menu", "Edición rápida", "GROUP", "MENU", "VIEW3D_MT_sketch_edit_pie", "TAB", False, False, False, "MENU_PANEL"),
+    ("work_plane", "Plano de trabajo", "GROUP", "OP", "sketch_mode.work_plane", "W", False, True, False, "ORIENTATION_LOCAL"),
+    ("clean_up", "Limpiar geometría · Clean Up", "GROUP", "OP", "sketch_mode.clean_up", "C", False, False, True, "BRUSH_DATA"),
+    ("make_faces", "Crear caras · Make Face", "GROUP", "OP", "sketch_mode.make_faces", "F", False, False, True, "FACESEL"),
+    ("recalculate_normals", "Recalcular normales", "GROUP", "OP", "sketch_mode.recalculate_normals", "N", False, True, False, "NORMALS_FACE"),
+    ("linked_move", "Duplicar con vínculo (Move)", "GROUP", "OP", "sketch_mode.move_array", "D", False, False, True, "LINKED"),
+    ("link_data", "Vincular datos del objeto", "GROUP", "OP", "sketch_mode.link_data", "L", True, False, False, "LINKED"),
     ("delete", "Eliminar Selección", "GROUP", "OP", "sketch_mode.delete_selected", "X", False, False, False, "TRASH"),
+    ("vertex_menu", "Selección de vértices", "GROUP", "OP", "sketch_mode.vertex_selection:MENU", "V", False, False, False, "VERTEXSEL"),
+    ("vertex_grow", "Ampliar vértices", "GROUP", "OP", "sketch_mode.vertex_selection:GROW", "NUMPAD_PLUS", True, False, False, "ADD"),
+    ("vertex_shrink", "Reducir vértices", "GROUP", "OP", "sketch_mode.vertex_selection:SHRINK", "NUMPAD_MINUS", True, False, False, "REMOVE"),
     ("select_all", "Seleccionar Todo (Grupo)", "GROUP", "OP", "sketch_mode.select_action:ALL", "A", True, False, False, "SELECT_EXTEND"),
     ("deselect_all", "Deseleccionar Todo", "GROUP", "OP", "sketch_mode.select_action:NONE", "T", True, False, False, "SELECT_SUBTRACT"),
     ("invert_sel", "Invertir Selección", "GROUP", "OP", "sketch_mode.select_action:INVERT", "I", True, True, False, "ARROW_LEFTRIGHT"),
@@ -134,7 +158,26 @@ def get_addon_preferences(context=None):
     return addon_entry.preferences if addon_entry is not None else None
 
 
-def get_shortcut_binding(slot_id: str, context=None) -> tuple[str, bool, bool, bool, bool]:
+def get_shortcut_binding(slot_id, context=None):
+    binding = _raw_binding(slot_id, context)
+    if slot_id in {"eraser", "push_pull", "push_pull_normals", "offset", "flip_planes", "rotate",
+                   "follow_me", "section_tool", "axes_tool", "linked_move", "link_data", "dimension_tool", "recalculate_normals", "edit_menu", "add_menu", "make_faces", "clean_up", "work_plane", "vertex_menu", "vertex_grow", "vertex_shrink"} and binding[4]:
+        prefs = get_addon_preferences(context)
+
+        def custom(slot):
+            if prefs is None:
+                return _raw_binding(slot, context)[:4] != SHORTCUT_SPEC_MAP[slot][5:9]
+            return any(prefs.is_property_set(f"{key}_{slot}") for key in ("key", "ctrl", "shift", "alt"))
+
+        # A saved binding from the previous release wins over a new default.
+        if not custom(slot_id):
+            for other in SHORTCUT_SPEC_MAP:
+                if other != slot_id and custom(other) and _raw_binding(other, context) == binding:
+                    return (*binding[:4], False)
+    return binding
+
+
+def _raw_binding(slot_id: str, context=None) -> tuple[str, bool, bool, bool, bool]:
     addon_prefs = get_addon_preferences(context)
     if addon_prefs is not None:
         key = str(getattr(addon_prefs, f"key_{slot_id}", "")).strip().upper()
@@ -201,7 +244,7 @@ def match_modal_tool_shortcut(context, event, only_select: bool = False) -> str 
     """
     if get_editing_context_object(context) is None:
         return None
-    if event.value != 'PRESS' or event.type in {'X', 'Y', 'Z'}:
+    if event.value != 'PRESS' or (event.type in {'X', 'Y', 'Z'} and not event.alt):
         return None
 
     ev_ctrl = bool(event.ctrl)
@@ -261,7 +304,7 @@ def draw_shortcuts_customization_ui(layout, context):
     addon_prefs = get_addon_preferences(context)
 
     top_row = layout.row(align=True)
-    top_row.label(text="Activos solo dentro de un Grupo (Doble Clic)", icon='KEYINGSET')
+    top_row.label(text="Activos solo dentro de un Grupo (Enter o doble clic)", icon='KEYINGSET')
     top_row.operator("sketch_mode.reset_shortcuts", text="Restablecer", icon='LOOP_BACK')
 
     sections = (
@@ -298,7 +341,7 @@ class SketchAddonPreferences(bpy.types.AddonPreferences):
         layout = self.layout
         info = layout.box()
         info.label(
-            text="Estos atajos solo funcionan al entrar con Doble Clic a un SketchGroup.",
+            text="Estos atajos solo funcionan al entrar con Enter o doble clic a un SketchGroup.",
             icon='INFO',
         )
         info.label(text="También puedes abrir esta ventana desde el botón 'Atajos' arriba en el Viewport 3D o con la tecla N -> BlendSketch.")
@@ -322,6 +365,242 @@ class SKETCH_OT_open_shortcuts_popup(bpy.types.Operator):
         return {'FINISHED'}
 
 
+# Only switch tools here. The next viewport click supplies the first point.
+_DRAW_SECTIONS = (
+    ("Dibujo", (
+        ("line", "Línea · Line", "IPO_LINEAR"),
+        ("rectangle", "Plano / Rectángulo · Plane / Rectangle", "MESH_PLANE"),
+        ("rotated_rectangle", "Rectángulo rotado · Rotated Rectangle", "MESH_GRID"),
+        ("freehand", "Mano alzada · Freehand", "GREASEPENCIL"),
+    )),
+    ("Curvas", (
+        ("circle", "Círculo · Circle", "MESH_CIRCLE"),
+        ("polygon", "Polígono · Polygon", "MESH_CYLINDER"),
+        ("arc", "Arco · Arc (2 puntos)", "SPHERECURVE"),
+        ("arc_3pt", "Arco de 3 puntos · 3 Point Arc", "CURVE_PATH"),
+        ("arc_center", "Arco por centro · Center Arc", "SURFACE_NCURVE"),
+    )),
+    ("Construcción", (
+        ("tape", "Guía / Cinta métrica · Tape", "DRIVER_DISTANCE"),
+        ("protractor", "Transportador · Protractor", "DRIVER_ROTATIONAL_DIFFERENCE"),
+        ("dimension", "Cota · Dimension", "DRIVER_DISTANCE"),
+        ("section", "Corte de sección · Section", "MOD_BOOLEAN"),
+    )),
+)
+_DRAW_ENTRIES = {item[0]: item for _, entries in _DRAW_SECTIONS for item in entries}
+_RECENT_DRAWINGS = []
+
+
+def can_draw_in_group(context):
+    from .viewport_overlay import OVERLAY_STATE
+    if (not context.area or context.area.type != 'VIEW_3D' or context.mode != 'OBJECT'
+            or OVERLAY_STATE.modal_active):
+        return False
+    group = get_editing_context_object(context)
+    return group is not None and not is_sketch_group_locked(group)
+
+
+class SKETCH_OT_choose_drawing(bpy.types.Operator):
+    """Activa la herramienta y espera el primer punto en la vista 3D"""
+    bl_idname = "sketch_mode.choose_drawing"
+    bl_label = "Elegir herramienta de dibujo"
+    bl_options = {'INTERNAL'}
+
+    shape: bpy.props.EnumProperty(items=[(key, label, "") for key, label, _ in _DRAW_ENTRIES.values()],
+                                  options={'SKIP_SAVE'})
+    interactive: bpy.props.BoolProperty(default=False, options={'SKIP_SAVE', 'HIDDEN'})
+
+    @classmethod
+    def poll(cls, context):
+        return can_draw_in_group(context)
+
+    def _activate_shape(self, context, shape_key: str):
+        if not set_view3d_tool_safe(context, "sketch_mode." + shape_key + "_tool"):
+            self.report({'WARNING'}, "No se pudo activar la herramienta de dibujo")
+            return {'CANCELLED'}
+        if shape_key in _RECENT_DRAWINGS:
+            _RECENT_DRAWINGS.remove(shape_key)
+        _RECENT_DRAWINGS.insert(0, shape_key)
+        del _RECENT_DRAWINGS[3:]
+        return {'FINISHED'}
+
+    def invoke(self, context, event):
+        if not self.interactive:
+            return self.execute(context)
+        from .add_menu import invoke_add_menu_modal
+        return invoke_add_menu_modal(
+            self,
+            context,
+            event,
+            _DRAW_SECTIONS,
+            _RECENT_DRAWINGS,
+            get_current_view3d_tool_id,
+        )
+
+    def modal(self, context, event):
+        from .add_menu import modal_add_menu
+        return modal_add_menu(
+            self,
+            context,
+            event,
+            can_draw_in_group,
+            self._activate_shape,
+        )
+
+    def cancel(self, context):
+        from .add_menu import cancel_add_menu
+        cancel_add_menu(self)
+
+    def execute(self, context):
+        return self._activate_shape(context, self.shape)
+
+
+class VIEW3D_MT_sketch_add(bpy.types.Menu):
+    bl_idname = "VIEW3D_MT_sketch_add"
+    bl_label = "Añadir geometría · BlendSketch"
+    bl_options = {'SEARCH_ON_KEY_PRESS'}
+
+    @classmethod
+    def poll(cls, context):
+        return can_draw_in_group(context)
+
+    def draw(self, context):
+        layout = self.layout
+        layout.operator_context = 'INVOKE_REGION_WIN'
+        if hasattr(bpy.ops.wm, "search_single_menu"):
+            layout.operator("wm.search_single_menu", text="Buscar geometría…", icon='VIEWZOOM').menu_idname = self.bl_idname
+
+        active = get_current_view3d_tool_id(context)
+
+        def item(target, key, label, icon):
+            op = target.operator("sketch_mode.choose_drawing", text=label, icon=icon,
+                                 depress=active == f"sketch_mode.{key}_tool")
+            op.shape = key
+            op.interactive = False
+
+        # En UI real de Blender usar 2 columnas equilibradas para evitar desbordamiento
+        # vertical en ventanas compactas (ej. 1160 × 610 a escala 1.5). En mocks ligeros
+        # sin `.row()` conservar el recorrido lineal compatible con pruebas unitarias.
+        if hasattr(layout, "row"):
+            layout.separator()
+            split_row = layout.row()
+            left_col = split_row.column()
+            right_col = split_row.column()
+            sec_by_name = {heading: entries for heading, entries in _DRAW_SECTIONS}
+
+            for i, heading in enumerate(("Dibujo", "Construcción")):
+                if i > 0:
+                    left_col.separator()
+                left_col.label(text=heading)
+                for entry in sec_by_name.get(heading, ()):
+                    item(left_col, *entry)
+
+            if _RECENT_DRAWINGS:
+                right_col.label(text="Recientes", icon='TIME')
+                for key in _RECENT_DRAWINGS:
+                    _, label, icon = _DRAW_ENTRIES[key]
+                    item(right_col, key, label.split(" · ")[0], icon)
+                right_col.separator()
+            right_col.label(text="Curvas")
+            for entry in sec_by_name.get("Curvas", ()):
+                item(right_col, *entry)
+            return
+
+        if _RECENT_DRAWINGS:
+            layout.separator()
+            layout.label(text="Recientes", icon='TIME')
+            for key in _RECENT_DRAWINGS:
+                _, label, icon = _DRAW_ENTRIES[key]
+                item(layout, key, label.split(" · ")[0], icon)
+        for heading, entries in _DRAW_SECTIONS:
+            layout.separator()
+            layout.label(text=heading)
+            for entry in entries:
+                item(layout, *entry)
+
+
+def draw_sketch_add(menu, context):
+    if can_draw_in_group(context):
+        menu.layout.menu("VIEW3D_MT_sketch_add", icon='MESH_PLANE')
+        menu.layout.separator()
+
+
+class SKETCH_OT_edit_display(bpy.types.Operator):
+    """Cambiar los elementos editables del grupo abierto"""
+    bl_idname = "sketch_mode.edit_display"
+    bl_label = "Edición de geometría"
+    bl_options = {'UNDO'}
+
+    mode: bpy.props.EnumProperty(items=[
+        ('VERTICES', "Vértices", "Editar puntos de control"),
+        ('HIDDEN', "Geometría oculta", "Editar aristas ocultas y suavizadas"),
+        ('BEVEL', "Bisel", "Activar la herramienta de bisel"),
+    ])
+
+    @classmethod
+    def poll(cls, context):
+        obj = get_editing_context_object(context)
+        return obj is not None and not is_sketch_group_locked(obj)
+
+    def execute(self, context):
+        obj = get_editing_context_object(context)
+        cid = ensure_sketch_context(obj)
+        settings = context.scene.sketch_snaps
+        if self.mode == 'HIDDEN':
+            settings.edit_hidden = not settings.edit_hidden
+        if self.mode == 'VERTICES' and not settings.edit_vertices:
+            settings.edit_vertices = True
+            KERNEL.clear_selection(cid)
+            for other in list(context.selected_objects):
+                if other != obj:
+                    other.select_set(False)
+            obj.select_set(True)
+            context.view_layer.objects.active = obj
+        elif self.mode != 'HIDDEN' or settings.edit_hidden:
+            # Al pedir aristas se vuelve a la selección normal. Los puntos
+            # pueden activarse de nuevo con la geometría oculta visible.
+            settings.edit_vertices = False
+            faces, edges = KERNEL.get_selection_snapshot(cid)
+            KERNEL.restore_selection_snapshot(cid, faces, edges, [])
+        tool = "bevel_tool" if self.mode == 'BEVEL' else "select_tool"
+        set_view3d_tool_safe(context, "sketch_mode." + tool)
+        save_edit_history(context)
+        if context.area is not None:
+            context.area.tag_redraw()
+        return {'FINISHED'}
+
+
+def _edit_switches(layout, settings):
+    for mode, active, label, icon in (
+        ('VERTICES', settings.edit_vertices, "Vértices", 'VERTEXSEL'),
+        ('HIDDEN', settings.edit_hidden, "Geometría oculta", 'HIDE_OFF'),
+    ):
+        text = ("Desactivar " if active else "Activar ") + label.lower()
+        layout.operator("sketch_mode.edit_display", text=text, icon=icon, depress=active).mode = mode
+
+
+class VIEW3D_MT_sketch_edit_pie(bpy.types.Menu):
+    bl_idname = "VIEW3D_MT_sketch_edit_pie"
+    bl_label = "Edición rápida"
+
+    @classmethod
+    def poll(cls, context):
+        return get_editing_context_object(context) is not None
+
+    def draw(self, context):
+        pie = self.layout.menu_pie()
+        pie.operator_context = 'INVOKE_REGION_WIN'
+        _edit_switches(pie, context.scene.sketch_snaps)
+        pie.operator("sketch_mode.recalculate_normals", text="Recalcular normales", icon='NORMALS_FACE')
+        pie.operator("sketch_mode.edit_display", text="Bisel / Bevel", icon='MOD_BEVEL',
+                     depress=get_current_view3d_tool_id(context) == "sketch_mode.bevel_tool").mode = 'BEVEL'
+        pie.operator("sketch_mode.make_faces", icon='FACESEL')
+        pie.operator("sketch_mode.clean_up", text="Clean Up", icon='BRUSH_DATA')
+        pie.operator("sketch_mode.work_plane", icon='ORIENTATION_LOCAL')
+        if context.scene.sketch_snaps.edit_vertices:
+            pie.menu("VIEW3D_MT_sketch_vertices", text="Selección de vértices", icon='VERTEXSEL')
+
+
 class VIEW3D_MT_sketch_push_pull_pie(bpy.types.Menu):
     bl_idname = "VIEW3D_MT_sketch_push_pull_pie"
     bl_label = "Push/Pull"
@@ -332,14 +611,48 @@ class VIEW3D_MT_sketch_push_pull_pie(bpy.types.Menu):
 
     def draw(self, context):
         pie = self.layout.menu_pie()
+        active = get_current_view3d_tool_id(context)
         for tool, label, icon in (
             ("push_pull_tool", "Clásico", 'MOD_SOLIDIFY'),
             ("push_pull_individual_tool", "Individual", 'FACESEL'),
             ("push_pull_vector_tool", "Vectorial", 'ORIENTATION_GLOBAL'),
             ("push_pull_normals_tool", "Por Normales", 'ORIENTATION_NORMAL'),
         ):
-            op = pie.operator("wm.tool_set_by_id", text=label, icon=icon)
+            op = pie.operator("wm.tool_set_by_id", text=label, icon=icon, depress=active == "sketch_mode." + tool)
             op.name = "sketch_mode." + tool
+
+
+class SKETCH_OT_link_data(bpy.types.Operator):
+    """Sustituye las mallas de destino por la del grupo activo y conserva los hijos"""
+    bl_idname = "sketch_mode.link_data"
+    bl_label = "Vincular datos del objeto"
+    bl_options = {'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return (context.mode == 'OBJECT' and (not context.area or context.area.type == 'VIEW_3D')
+                and get_editing_context_object(context) is not None
+                and any(is_sketch_group(obj) for obj in context.selected_objects))
+
+    def invoke(self, context, event):
+        def draw(menu, ctx):
+            menu.layout.operator_context = 'EXEC_DEFAULT'
+            menu.layout.operator("sketch_mode.link_data", text="Link Object Data · Vincular datos", icon='LINKED')
+            menu.layout.label(text="Reemplaza las mallas con la del activo. Conserva los hijos.")
+        context.window_manager.popup_menu(draw, title="Vincular", icon='LINKED')
+        return {'FINISHED'}
+
+    def execute(self, context):
+        try:
+            n = link_group_data(context)
+        except (ValueError, RuntimeError, TypeError) as err:
+            self.report({'WARNING'}, str(err))
+            return {'CANCELLED'}
+        if not n:
+            self.report({'INFO'}, "Los grupos ya comparten malla")
+            return {'CANCELLED'}
+        self.report({'INFO'}, f"Grupos vinculados a {context.active_object.name}: {n}")
+        return {'FINISHED'}
 
 
 class SKETCH_OT_shortcut_action(bpy.types.Operator):
@@ -356,6 +669,7 @@ class SKETCH_OT_shortcut_action(bpy.types.Operator):
             context is not None
             and getattr(context, "area", None) is not None
             and context.area.type == 'VIEW_3D'
+            and context.mode == 'OBJECT'
             and get_editing_context_object(context) is not None
         )
 
@@ -392,10 +706,22 @@ class SKETCH_OT_shortcut_action(bpy.types.Operator):
             return {'CANCELLED'}
 
         _slot, _lbl, _sec, kind, target_id, *_rest = spec
+        if kind == "ADD_MENU":
+            if not VIEW3D_MT_sketch_add.poll(context):
+                return {'PASS_THROUGH'}
+            result = bpy.ops.sketch_mode.choose_drawing('INVOKE_DEFAULT', interactive=True)
+            return {'FINISHED'} if 'RUNNING_MODAL' in result else result
         if kind == "MENU":
+            if not can_draw_in_group(context):
+                return {'PASS_THROUGH'}
             return bpy.ops.wm.call_menu_pie(name=target_id)
         if kind == "TOOL":
             return {'FINISHED'} if set_view3d_tool_safe(context, target_id) else {'CANCELLED'}
+        if self.slot_id == "linked_move":
+            if not any(is_sketch_group(obj) for obj in context.selected_objects):
+                return {'PASS_THROUGH'}
+            result = bpy.ops.sketch_mode.move_array('INVOKE_DEFAULT', linked=True)
+            return {'FINISHED'} if 'RUNNING_MODAL' in result else result
         return self._dispatch_op(target_id, use_invoke=True)
 
     def execute(self, context):
@@ -403,7 +729,13 @@ class SKETCH_OT_shortcut_action(bpy.types.Operator):
         if spec is None:
             return {'CANCELLED'}
         _slot, _lbl, _sec, kind, target_id, *_rest = spec
+        if kind == "ADD_MENU":
+            if not VIEW3D_MT_sketch_add.poll(context):
+                return {'PASS_THROUGH'}
+            return bpy.ops.wm.call_menu(name=target_id)
         if kind == "MENU":
+            if not can_draw_in_group(context):
+                return {'PASS_THROUGH'}
             return bpy.ops.wm.call_menu_pie(name=target_id)
         if kind == "TOOL":
             return {'FINISHED'} if set_view3d_tool_safe(context, target_id) else {'CANCELLED'}
@@ -524,6 +856,14 @@ class VIEW3D_PT_blendsketch_panel(bpy.types.Panel):
             delivery = layout.box()
             draw_annotations(delivery, context, edit_grp)
             draw_exchange(delivery)
+        focus = act_obj if is_sketch_group(act_obj) else edit_grp
+        source = section_conflict_source(focus) or section_conflict_source(edit_grp)
+        if source:
+            warning = layout.box()
+            warning.label(text="Cortes distintos en una malla vinculada", icon='INFO')
+            warning.label(text=f"Corte compartido de {source}")
+            warning.label(text="Entra en otra instancia para ver su corte.")
+            warning.label(text="Hacer único separa la geometría.")
         status_box = layout.box()
         if edit_grp is not None:
             status_box.label(text="Modo: BlendSketch Activo", icon='CHECKMARK')
@@ -535,18 +875,34 @@ class VIEW3D_PT_blendsketch_panel(bpy.types.Panel):
             col.operator("sketch_mode.make_group", text="Agrupar Selección (Subgrupo)", icon='OUTLINER_OB_GROUP_INSTANCE')
             if is_sketch_group(act_obj) and act_obj != edit_grp:
                 row = col.row(align=True)
-                row.operator("sketch_mode.enter_selected_group", text=f"Entrar a '{act_obj.name}'", icon='EDITMODE_HLT')
+                row.operator("sketch_mode.enter_selected_group", text=f"Entrar a '{act_obj.name}' (Enter)", icon='EDITMODE_HLT')
                 exp_sub = row.row(align=True)
                 exp_sub.enabled = can_explode_sketch_group(act_obj)
                 exp_sub.operator("sketch_mode.explode_group", text="Explotar", icon='MOD_EXPLODE')
 
             col.separator()
+            col.menu("VIEW3D_MT_sketch_add", text="Añadir geometría", icon='ADD')
+            from .workplane import current
+            plane = current(edit_grp)
+            plane_row = col.row(align=True)
+            plane_row.operator_context = 'INVOKE_REGION_WIN'
+            plane_row.operator("sketch_mode.work_plane", text="Plano de trabajo", icon='ORIENTATION_LOCAL', depress=bool(plane))
+            if plane:
+                plane_row.operator("sketch_mode.work_plane", text="Liberar", icon='X').clear_plane = True
+            _edit_switches(col, settings)
+            if settings.edit_vertices:
+                col.menu("VIEW3D_MT_sketch_vertices", text="Selección de vértices", icon='VERTEXSEL')
+            face_row = col.row()
+            face_row.operator_context = 'INVOKE_REGION_WIN'
+            face_row.operator("sketch_mode.make_faces", icon='FACESEL')
+            face_row.operator("sketch_mode.clean_up", text="Clean Up", icon='BRUSH_DATA')
             cad_row1 = col.row(align=True)
             cad_row1.operator("sketch_mode.divide_edge", text="Dividir Arista", icon='MOD_MULTIRES')
             cad_row1.operator("sketch_mode.context_menu", text="Menú Acciones", icon='MENU_PANEL')
             cad_row2 = col.row(align=True)
             cad_row2.operator("sketch_mode.reverse_faces", text="Invertir Cara", icon='NORMALS_FACE')
             cad_row2.operator("sketch_mode.orient_faces", text="Orientar Caras", icon='ORIENTATION_NORMAL')
+            col.operator("sketch_mode.recalculate_normals", icon='NORMALS_FACE')
             flip_row = col.row(align=True)
             flip_row.operator("sketch_mode.flip_planes", text="Flip 3D", icon='MOD_MIRROR')
             fx = flip_row.operator("sketch_mode.flip_along", text="X")
@@ -576,14 +932,14 @@ class VIEW3D_PT_blendsketch_panel(bpy.types.Panel):
             col.operator("sketch_mode.exit_context", text=f"Salir de '{edit_grp.name}' (Esc)", icon='LOOP_BACK')
         else:
             status_box.label(text="Modo: Blender Normal", icon='OBJECT_DATAMODE')
-            status_box.label(text="Doble Clic en un Grupo Sketch para editar", icon='HAND')
+            status_box.label(text="Enter o doble clic para editar un grupo", icon='HAND')
 
             col = status_box.column(align=True)
             col.operator("sketch_mode.new_empty_group", text="Nuevo Grupo Sketch", icon='ADD')
             if is_sketch_group(act_obj):
                 col.operator(
                     "sketch_mode.enter_selected_group",
-                    text=f"Editar '{act_obj.name}' (Doble Clic)",
+                    text=f"Editar '{act_obj.name}' (Enter o doble clic)",
                     icon='EDITMODE_HLT',
                 )
                 op_fl = col.operator(
@@ -624,6 +980,7 @@ class VIEW3D_PT_blendsketch_panel(bpy.types.Panel):
             fade_row.prop(snaps, "fade_rest_of_model", text="Oscurecer Resto")
             if snaps.fade_rest_of_model:
                 fade_row.prop(snaps, "fade_rest_strength", text="Oscuridad", slider=True)
+            vcol.prop(snaps, "measure_display")
             vcol.prop(snaps, "show_tool_cursor_icon", text="Icono de Herramienta en Cursor", icon='CURSOR')
 
         # Bandeja Solid Tools + Inspector de Sólido Cerrado y Volumen (m³)
@@ -678,25 +1035,6 @@ class VIEW3D_PT_blendsketch_panel(bpy.types.Panel):
             soft_col.prop(snaps, "soften_angle_deg", slider=True)
             soft_col.prop(snaps, "soften_coplanar")
 
-        # Bandeja E1: Materiales (Paint Bucket — K)
-        if snaps is not None:
-            mat_box = layout.box()
-            mat_box.label(text="Materiales (Paint Bucket — K)", icon='MATERIAL')
-            mcol = mat_box.column(align=True)
-            mrow = mcol.row(align=True)
-            mrow.prop(snaps, "active_paint_material", text="")
-            mrow.operator("sketch_mode.create_paint_material", text="Nuevo", icon='ADD')
-            op_pt = mcol.operator("wm.tool_set_by_id", text="Activar Bote de Pintura (Alt = Cuentagotas)", icon='BRUSH_DATA')
-            op_pt.name = "sketch_mode.paint_tool"
-
-            grid = mcol.grid_flow(row_major=True, columns=2, even_columns=True, align=True)
-            for p_code, p_name, _rgba, _r, _m in ARCHITECTURAL_MATERIAL_PRESETS:
-                short_lbl = p_name.replace("Sketch_", "")
-                op_pr = grid.operator("sketch_mode.select_paint_preset", text=short_lbl)
-                op_pr.preset = p_code
-            op_def = mcol.operator("sketch_mode.select_paint_preset", text="Sin Pintar / Arcilla Default", icon='LOOP_BACK')
-            op_def.preset = "DEFAULT"
-
         # Bandeja E2: Planos de Corte Arquitectónicos (Section Plane) y Cotas 3D
         if snaps is not None:
             sec_box = layout.box()
@@ -708,9 +1046,9 @@ class VIEW3D_PT_blendsketch_panel(bpy.types.Panel):
             t_row.prop(snaps, "show_dimensions", toggle=True, text="Ver Cotas")
 
             tool_r = scol.row(align=True)
-            op_st = tool_r.operator("wm.tool_set_by_id", text="Herramienta Corte (Alt+S)", icon='MOD_BOOLEAN')
+            op_st = tool_r.operator("wm.tool_set_by_id", text="Herramienta Corte (Shift+Alt+S)", icon='MOD_BOOLEAN')
             op_st.name = "sketch_mode.section_tool"
-            op_dt = tool_r.operator("wm.tool_set_by_id", text="Acotar 3D (Alt+D)", icon='DRIVER_DISTANCE')
+            op_dt = tool_r.operator("wm.tool_set_by_id", text="Acotar 3D (Alt+Shift+D)", icon='DRIVER_DISTANCE')
             op_dt.name = "sketch_mode.dimension_tool"
 
             sec_objs = [o for o in bpy.data.objects if is_sketch_section_plane(o)]
@@ -774,7 +1112,7 @@ def _bind_all_slots_into_keymap(km):
         # An immediate selection action must run as a top-level Blender operator.
         # Calling it inside the generic dispatcher suppresses its native Undo push.
         spec = SHORTCUT_SPEC_MAP[slot_id]
-        direct = spec[4].startswith("sketch_mode.select_action:") or slot_id == "exit_group"
+        direct = spec[4].startswith(("sketch_mode.select_action:", "sketch_mode.vertex_selection:")) or slot_id in {"exit_group", "delete", "link_data", "recalculate_normals", "make_faces", "clean_up", "work_plane"}
         operator_id = spec[4].split(":", 1)[0] if direct else SKETCH_OT_shortcut_action.bl_idname
         kwargs = dict(type=key, value='PRESS', ctrl=ctrl, shift=shift, alt=alt)
         try:
@@ -793,18 +1131,17 @@ def _bind_all_slots_into_keymap(km):
     if del_en and not (del_key == "DEL" and not del_c and not del_s and not del_a):
         try:
             kmi_del = km.keymap_items.new(
-                SKETCH_OT_shortcut_action.bl_idname,
+                "sketch_mode.delete_selected",
                 type='DEL',
                 value='PRESS',
                 head=True,
             )
         except TypeError:
             kmi_del = km.keymap_items.new(
-                SKETCH_OT_shortcut_action.bl_idname,
+                "sketch_mode.delete_selected",
                 type='DEL',
                 value='PRESS',
             )
-        kmi_del.properties.slot_id = "delete"
         _DYNAMIC_SHORTCUT_KEYMAPS.append((km, kmi_del))
 
     # Respaldo adicional estilo Blender: `Alt + A` también deselecciona todo sin salir del Grupo (además de `Ctrl + T`)
@@ -851,7 +1188,7 @@ def rebuild_sketch_shortcut_keymaps():
 
     # También inyectar en las herramientas WorkSpaceTool de BlendSketch ya registradas (prioridad #1!)
     for lbl in SKETCH_WORKSPACE_TOOL_LABELS:
-        km_tool = kc.keymaps.get(f"3D View Tool: Object, {lbl}")
+        km_tool = kc.keymaps.get(tool_keymap_name(lbl))
         if km_tool is not None:
             target_keymaps.append(km_tool)
 

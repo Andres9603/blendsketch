@@ -1,12 +1,188 @@
 # BlendSketch — Registro de Progreso y Hoja de Ruta (`progress.md`)
 
-> **Versión actual empaquetada:** `v1.9.2` ([sketch_mode_core-1.9.2.zip](../dist/sketch_mode_core-1.9.2.zip))  
-> **Estado de pruebas:** `64/64` tests unitarios en Rust (`cargo test`) + doce suites en segundo plano y prueba automática de Viewport en **Blender 5.2.0 LTS** + manifiesto oficial validado.  
-> **Última actualización:** 2026-12-29
+> **Versión actual empaquetada** [sketch_mode_core-1.10.14.zip](../dist/sketch_mode_core-1.10.14.zip)
+> **Última actualización** 2026-12-31
 
----
+## Punto de continuidad
 
-## 1. Historial de Lo Implementado (v0.1.0 → v1.9.2)
+La base actual es `D:/workspace/BlendSketch-1.10.14`. Mantener v1.10.13 y v1.10.14 intactas. Continuar con **L2 en v1.10.15** según [next_steps.md](next_steps.md). Entregar el proyecto completo junto con [el prompt de continuidad](PROMPT_CONTINUIDAD.md). El nuevo flujo de Bevel con Tab y Shift+Tab queda en L2.
+
+## 2026-12-31 · v1.10.14 · L1 completada
+
+- Las 28 herramientas muestran etiquetas cortas. Se conservan identificadores y mapas privados para proteger Select, Rotate y Scale nativos. El filtro reversible de la barra T oculta solo las cinco primitivas nativas al editar CAD.
+- Enter y Enter numérico abren el grupo seleccionado en el nivel actual. Se respetan bloqueos, objetos nativos, grupos ya abiertos y confirmación de medidas. Doble clic y Esc siguen disponibles.
+- Atajos nuevos en la [tabla de uso](../README.md). Plano de corte usa Shift+Alt+S y Ejes usa Shift+Alt+X. Se mantienen los ajustes personalizados y Alt+C.
+- `build.ps1` completó 90 pruebas Rust, compilación Release, 32 suites en Blender 5.2.0 LTS y validación de fuentes y ZIP. Pasaron los cuatro `check*_offline.py`. El núcleo no tiene cambios de código.
+- En perfiles temporales de Blender 5.2 pasaron instalación y reinicio, recorrido general, `--workspace` con BS_QA_UI_SCALE 1 y 1.5, `--mouse`, `--interaction`, `--draw` y `--add-menu`. Se comprobó el rectángulo de 2 × 1 y la entrada al subgrupo, los cuatro modos de Push/Pull y la restauración de las herramientas nativas. En Blender 4.4.3 se ejecutaron `test_blender_v11014.py` y `--workspace`.
+- Instalador Windows x64 de 1 291 740 bytes, SHA-256 `58c67f0d16b85121643840f0a4054bb2fd09751ef5cf54e63a2f8a870342a6a1`.
+- Pendientes para después de L6 según el plan vigente. Revisar el perfil y teclado físico latinoamericano, repetir Fase 3 con `37f2f359...` y probar Blender 4.2 cuando haya ejecutable. Se conservan los resultados previos de J6/R. Sketch-Engine permanece separado.
+
+## 2026-12-31 · v1.10.13 · K13 · Menú `Shift+A` y validación J6/R
+
+- **Diagnóstico reproducido sobre la base `v1.10.12` (Blender 5.2.0 LTS vs 4.4.3).**
+  - Con ventana `1160 × 610` (`region = 947 × 461`), `BS_QA_UI_SCALE=1.5` (escala efectiva `1.875` con monitor al 125 %) y cursor en el centro `(476, 327)`, `--draw` falló en `search('arco', 'arc')` eligiendo `arc_3pt_tool`.
+  - Se inspeccionaron capturas paso a paso y se confirmaron tres causas:
+    1. **Desbordamiento de `VIEW3D_MT_sketch_add`:** en una sola columna (~22 filas ≈ `825 px` a `1.875×`), el menú superaba la altura de `610 px` y ocultaba `Arco` y `Construcción` tras la flecha `▼`.
+    2. **Bug de `ui_searchbox` en Blender 5.2 (`SEARCH_ON_KEY_PRESS`):** Blender 5.2 fija el buscador en 10 filas (`~475 px` a `1.875×`), lo recorta hacia arriba situando la **fila 2** justo bajo el cursor estático `(476, 327)` (`283 px` desde arriba), y al pulsar la segunda letra (`r`) roba el foco a la fila 2. Se verificó que el mismo fallo ocurre en el `Shift+A` nativo de Blender 5.2 (`"light" → Spot`, `"cube" → Metaball Cube`), en un menú mínimo de 4 elementos y en un menú compacto con submenús; en Blender 4.4.3 teclear `'r'` restablece el foco en la fila 0 (`arc_tool`).
+    3. **Duplicados de `Recientes` en la búsqueda:** al repetirse en el menú nativo, una herramienta usada recientemente aparecía duplicada por delante de la coincidencia principal.
+- **Solución implementada (solo Python; sin cambios en `rust_core/`, `viewport_overlay.py`, `materials.py` ni `tools_toolbar.py`).**
+  - `blender_addon/add_menu.py`: módulo autocontenido con normalización sin tildes ES/EN (`normalize_search_text`, `split_draw_aliases`), filtrado y clasificación determinista sin duplicados (`filter_draw_entries`: alias exacto > prefijo > palabra > subcadena > multitoken > clave > difuso solo de respaldo), cálculo puro de geometría segura y 2 columnas adaptativas (`compute_safe_region_bounds`, `compute_add_menu_layout`), render GPU temático de Blender con iconos vectoriales CAD limpios, foco inmune al cursor estático (`_hover_locked` hasta desplazamiento real `≥ 3*ui`), navegación por teclado/rueda/clic y `cleanup_add_menu_handlers()` conectado en `unregister()`.
+  - `blender_addon/shortcuts.py`: `SKETCH_OT_choose_drawing` añade `interactive=BoolProperty(default=False)` para lanzar el menú modal desde `Shift+A` (`SKETCH_OT_shortcut_action.invoke`) conservando exactas las **98 clases**, **28 herramientas**, etiquetas, orden y atajos; `VIEW3D_MT_sketch_add` usa 2 columnas equilibradas en UI real (cabe entero en `610 px` a `1.875×` sin desplazamiento) manteniendo respaldo lineal para mocks sin `.row()`.
+- **Validación ejecutada.**
+  - `build.ps1`: **90/90** pruebas Rust, compilación Release + `sketch_core.pyd` propio, **31/31** suites headless en Blender 5.2.0 LTS (incluida `test_blender_v11013.py`), validación de fuentes y ZIP `sketch_mode_core-1.10.13.zip` (`1 290 637` bytes, SHA-256 `f67dc5ca8c548d15078299201c587d1ea41a48c81e0463d33b5f8d6f66fd6f82`).
+  - 4 suites Python externas offline (`check_v197`, `check_v198`, `check_v199`, `check_v1103`): todas `PASS`.
+  - Blender 4.4.3: `test_blender_v11013.py`, `test_blender_v11010.py`, `test_blender_v1100.py`, `test_blender_v181.py`, `--install-only` (`BLENDSKETCH RESTART PASS 4.4.3`) y `--draw` sin modificar en `1160 × 610` con `BS_QA_UI_SCALE=1.5` (`BLENDSKETCH VIEWPORT PASS`).
+  - Perfiles temporales de Blender 5.2.0 LTS (monitor 2):
+    - `--install-only` (`BLENDSKETCH RESTART PASS 5.2.0 LTS`).
+    - `--add-menu` (`tests/viewport_add_menu.py`) en `1160 × 610` con `BS_QA_UI_SCALE=1.5` (`UI 1.875`) y `1.0` (`UI 1.25`): ambos `PASS` (incluyendo `"arco"` con microtemblor de ratón y con `arc_3pt` en `Recientes`, `"arco 3"`, `"rect"`, `BackSpace + Down`, clic directo en 2 columnas y retorno al `Shift+A` nativo `"monkey" → Suzanne`).
+    - `--draw` sin modificar: `PASS` en `1160 × 610` con `BS_QA_UI_SCALE=1.0` y en `1160 × 825` con `BS_QA_UI_SCALE=1.5`. En `1160 × 610` con `BS_QA_UI_SCALE=1.5` pasaron las 7 búsquedas CAD (incluida `"arco" → sketch_mode.arc_tool`) y la creación del octágono/escala cero/geometría oculta; únicamente la línea final 129 (`Shift+A` nativo de Blender fuera de CAD buscando `"cube"`) cae en el bug nativo de `ui_searchbox` de Blender 5.2 eligiendo `Metaball ▸ Cube` (fila 2) en lugar de `Mesh ▸ Cube` (fila 0).
+    - Regresión Viewport en Blender 5.2: `--mouse` (J4 `Shift+N` + J5 Bisel rueda/`6s`/`2cm`/F9/vinculada + I2/I4/I6), `--interaction`, `--vertices` y `--scale-precision` — todos `BLENDSKETCH VIEWPORT PASS`.
+  - **Validación J6/R (`tests/viewport_sections.py`):** ejecutadas las **4 variantes** (`default`, `--reverse-names`, `--unique`, `--cad-only`) en directorios independientes con `sketch_mode_core-1.10.13.zip` y `D:\workspace\Sketch-Engine-f01\dist\sketch_engine-0.5.16.zip` (SHA-256 `0b3c2bf6...`, sin modificar el motor). Todas terminaron con `PHASE R PASS` y capturas revisadas visualmente en Workbench y Sketch-Engine (corte compartido, cambio de instancia activa, `Alt+H`, `Alt+Z` y cortes independientes en `--unique`).
+- **Límites y pendientes.**
+  - El bug nativo de `ui_searchbox` de Blender 5.2 en ventanas de `610 px` con escala `1.5` sigue afectando al propio menú `Add` nativo de Blender fuera de BlendSketch (p. ej. línea 129 de `--draw` en `1160 × 610` `1.5×`).
+  - Durante el menú `Shift+A` abierto, `WorkSpaceTool.draw_cursor` de Blender sigue dibujando el icono de la herramienta activa porque `test_blender_v150.py` exige la identidad exacta del callback en `viewport_overlay.py` (que se mantuvo intacto para no alterar contratos de Fase 3/R).
+  - La limitación de recorte compartido en instancias con el mismo bloque `Mesh` en Blender permanece documentada como diseño explícito (usar **Hacer único** para cortes simultáneos distintos).
+  - Siguen pendientes: QA manual en perfil habitual con teclado físico latinoamericano, repetición de `phase3_integration.py` con el ZIP `37f2f359...` y Blender 4.2 cuando haya ejecutable.
+
+## 2026-12-31 · v1.10.12 · K12 · Escala por dimensión
+
+- **Mediciones reproducidas en la base `v1.10.11` (Blender 5.2.0 LTS).** En la jerarquía de K10 (`parent` rot `(0.4, 0.1, 0.8)` escala `(2.0, 0.5, 3.0)`, `child` rot `(0.0, 0.5, 0.25)` escala `(1.7, 0.65, 1.0)`, ángulos entre columnas de `child.matrix_world` `120.72°`, `102.88°`, `110.69°`, y `sketch_axes_custom=True`):
+  - Dirección `CUSTOM` en Rust bajo cizalla (`element_mode=True`, objetivo `1.5 m`): `SketchAxis_X` (`9.4078 m`) quedaba en **`7.9025 m`**, `SketchAxis_Y` (`3.0227 m`) en **`2.8465 m`**, `SketchAxis_Z` (`3.3900 m`) crecía a **`3.6698 m`** y `Diag_110_w` (`9.3618 m`) quedaba en **`5.6524 m`**.
+  - Diferencia caja (`AABB`) vs vértices reales: triángulo oblicuo en hijo con cizalla `edge1` (`8.7422` vs `7.2782 m`), `edge2` (`4.8972` vs `3.0013 m`), `world_X` (`4.4992` vs `2.4637 m`), `tri_normal` (`1.0845` vs `0.0000 m`); cara rectangular oblicua `face_normal` (`10.3260` vs `0.0000 m`); círculo de radio `1 m` girado 45° en `World X` y `Custom 45°` (`2.8284` vs `2.0000 m`, +41.4 %); padre cerrado `Outer` con hijos girados (`World X` `9.5155` vs `5.5387 m`, `World Y` `8.3057` vs `5.7215 m`, `World Z` `10.4131` vs `8.5845 m`).
+  - Descarte silencioso de cizalla en grupos cerrados de Blender: al asignar `new_mat` oblicua a `child.matrix_basis` (TRS ortogonal) para pedir `2.5000 m` en `Sketch Axis X` del padre (`7.3081 m`), Blender convertía la matriz deseada (`122.61°`, `102.24°`, `121.38°`) en **`5.2649 m`** (error `0.7157` en matriz).
+- **Corrección implementada (Rust + Python).**
+  - `rust_core/src/operations.rs` y `rust_core/src/lib.rs`: añadido `linear_local: Option<DMat3>` (opcional al final de `preview_scale_selection` y `apply_scale_selection`) para pullback lineal exacto `L_loc = A⁻¹ M_w A`, y nuevo `measure_world_spans` sobre vértices reales (selección o grafo completo). Los 4 casos `CUSTOM` bajo la matriz K10 pasan a dar **`1.500000 m`** exactos con perpendiculares invariantes.
+  - `blender_addon/hierarchy.py`: `compute_hierarchy_local_bounds` usa `KERNEL.measure_world_spans` en hijos CAD.
+  - `blender_addon/transform_history.py`: añade `bake_group_scale` (reutilizado por `flatten_group`).
+  - `blender_addon/operators/scale.py` y reexportaciones en `modal_tools.py`: soporte de `Sketch Axes` (`Alt+X`), medición real de vértices (`measure_scale_target_spans`), política híbrida para grupos cerrados con cizalla (`matrix_has_shear`: hornea en Rust si es hoja única `users <= 1` sin hijos; bloquea con aviso claro si es instancia compartida o tiene hijos), etiquetas claras junto al cursor y cabecera (`Medida X`, `Mayor XY (X)`, `Mayor (X)`, `Medida eje`, `Lado X`, `Diag. XY`, `Diag. 3D`, y `Sin extensión en este eje` en extensión cero), y `tag_all_view3d_redraw` para sincronizar varias vistas 3D. Se conservan `Escala` para factores sin unidad, `Scale 0`, `-1`, pivote central y contratos AST de `v181`/`v199`.
+- **Validación ejecutada.**
+  - `build.ps1`: **90/90** pruebas Rust (`test_measure_world_spans_sheared_and_oblique` y `test_scale_selection_linear_local_pullback_sheared` incluidas), compilación Release + `sketch_core.pyd` propio, **30/30** suites headless en Blender 5.2.0 LTS (incluida `test_blender_v11012.py`), validación de fuentes y ZIP `sketch_mode_core-1.10.12.zip` (`1 279 705` bytes).
+  - 4 pruebas Python externas offline (`check_v197_offline.py`, `check_v198_offline.py`, `check_v199_offline.py`, `check_v1103_offline.py`): todas `PASS`.
+  - Blender 4.4.3 en segundo plano: `test_blender_v11012.py`, `test_blender_v191.py`, `test_blender_v193.py` y `--install-only` (`BLENDSKETCH RESTART PASS 4.4.3`).
+  - Perfiles temporales de Blender 5.2.0 LTS (monitor 2, `1160 × 640`): `--install-only` (`BLENDSKETCH RESTART PASS 5.2.0 LTS`), `--scale-precision` con `BS_QA_UI_SCALE=1.0` (efectiva `1.25`, división horizontal: `BOTTOM (70, 949, 266)`, `TOP (0, 599, 266)`) y `BS_QA_UI_SCALE=1.5` (efectiva `1.875`: `BOTTOM (105, 947, 244)`, `TOP (0, 422, 243)`), además de `--tools-precision`, `--transform-precision`, `--measures`, `--interaction`, `--mouse`, `--rectangle-snap` y `--plane` (todos `BLENDSKETCH VIEWPORT PASS`).
+  - Diagnóstico de división vertical en `1160 px` a escala `1.875`: el panel `N` nativo ocupa `525 px` y en una mitad estrecha deja `0 px` o `136 px` (`available = 68.5 < 75.0`), por lo que `viewport_overlay.py` evita correctamente dibujar encima del panel; el caso 4 se cambió a división horizontal (`~947 px` de ancho).
+- **Límites y pendientes.**
+  - **Fase 3 (`Sketch-Engine`):** no se repitió `phase3_integration.py` en `1.10.12` porque la única copia fuera de `Sketch-Engine-Dev-Modificado` (`Sketch-Engine-f01/dist/sketch_engine-0.5.16.zip`) es la compilación `0B3C2BF6...` de Fase R y no la `37f2f359...` de Fase 3. No se modificaron `viewport_overlay.py`, `materials.py` ni `SKM8`.
+  - No se modificó ni ejecutó prueba física con teclado latinoamericano ni en el perfil habitual. Blender 4.2 sigue ausente. Siguen abiertas la incidencia de `Shift+A` (`"arco"` en `1160 × 610` a escala `1.5`), J6/R (cortes distintos en instancias) y la QA adicional de K11 en escenas densas del usuario.
+
+## 2026-12-31 · v1.10.11 · K11 · Rectángulo sobre cara
+
+- Reproducción en la base. Con una cara en Z=1 y una arista en Z=0, la consulta global elegía el extremo de atrás incluso a 12 px del cursor. También ganaban el punto medio y el origen. Al iniciar, el operador podía tomar los ejes de la cara y la profundidad del punto trasero. Al arrastrar, proyectaba cualquier imán al plano, con desplazamientos visibles en perspectiva. El umbral de cuadrado del 3,5 % crecía con el tamaño del dibujo.
+- Corrección. Rectángulo normal B identifica la superficie CAD frontal y obtiene sus ejes a partir de las tangentes transformadas. Si Shift+W está activo, usa ese plano. La segunda esquina mantiene el plano de la primera salvo un cambio de eje. Se filtra a 10 micras del plano antes de ordenar candidatos. Una esquina válida a 4 px prevalece sobre otra oculta a 0 px. Se omiten extensiones y referencias memorizadas para esta herramienta.
+- El radio independiente es 6 px, máximo 20. Para puntos medios se toma 80 % y para aristas y guías lineales 50 %. El radio 0 o Ctrl suspenden los imanes y la ayuda automática de cuadrado. Shift mantiene el cuadrado explícito. Se conserva el límite relativo y se añade un tope de 2 px en pantalla. La entrada numérica tiene prioridad. La ruta general de las demás herramientas conserva sus parámetros.
+- Validación. build.ps1 pasó 88 pruebas Rust, compilación release, 29 suites en Blender 5.2.0 LTS y validación de manifiesto y ZIP. Cargo avisó al normalizar rutas y finalizó correctamente. Pasaron cuatro pruebas externas y test_blender_v11011.py también en Blender 4.4.3. Se comprobaron radios, controles de imán, ejes con cizalla, suavizado, edición de aristas ocultas y descarte de guías traseras.
+- Pruebas del ZIP en perfiles temporales de Blender 5.2. --rectangle-snap pasó a escalas de Blender 1 y 1,5. Se simularon clic y arrastre sobre una cara frente a dos puntos, vista ortográfica y perspectiva, Ctrl, Shift, radio cero, retorno del imán y cancelación. Se compararon los cuatro vértices con la vista previa. Pasaron --interaction, --plane, --precision, --measures, --tools-precision, instalación y reinicio. La prueba [Fase 3](render_engine_spec.md#9-integración-de-fase-3) con la copia de pruebas 0.5.16 pasó sin cambios de píxeles en los indicadores registrados.
+- Incidencia separada de Shift+A. Con ventana de 1160 × 610 y escala de Blender 1,5, --draw eligió arc_3pt_tool en vez de arc_tool al buscar “arco”. Se reprodujo también con el instalador 1.10.10. En 1.10.11 pasó con la misma escala y una ventana de 1160 × 825. También pasó a escala 1 en 1160 × 610. No se modificaron los menús de curvas.
+- Límites. El filtro usa el plano CAD y no la profundidad completa del renderizador. No cubre toda posible oclusión de una referencia coplanar por un tercer objeto. Las mallas de Blender siguen disponibles mediante Shift+W. El rectángulo con plano temporal también exige referencias coplanares. No se alteró el rectángulo rotado ni se probó la escena concreta del usuario. Faltan pruebas físicas de sensación, densidad y zoom extremo.
+
+## 2026-12-31 · v1.10.10 · K10
+
+- Reproducidos en Blender 5.2 el signo + persistente al cambiar Move por Línea sin indicar otra insignia y la herramienta sketch_mode.select_tool al vaciar la pila con exit_all_sketch_contexts. Se limpia el estado transitorio al salir y se recupera la herramienta nativa si se cierra la edición con contexto. La prueba verifica builtin.move y la salida desde un hijo.
+- Reproducido el desfase del icono usando la proyección de ventana y la posición de la región. Ajustadas las coordenadas, el tamaño del icono, las etiquetas de inferencia y las medidas entre los paneles T y N. En una vista de 500 × 80 con cursor (200,52) y aviso de 180 × 28, la posición pasó de (214,46) a (240,46) para dar espacio al icono.
+- En Clásico, los errores acompañan al valor en la vista de origen y se conserva el sufijo si falta espacio. En Rectángulo girado se actualiza el encabezado al fallar la base o el ancho y ángulo. Se reconoce el segundo campo separado por punto y coma. Se resaltan los modos activos en Shift+A, Tab y Alt+P. V permite buscar por nombre.
+- build.ps1 pasó 86 pruebas Rust, compilación release, 28 suites Blender 5.2.0 LTS, validación del origen y del instalador. Cargo avisó al normalizar rutas de D: y terminó correctamente. Pasaron las cuatro suites externas, instalación y reinicio. En Blender 4.4.3 se ejecutó la suite nueva test_blender_v11010.py. Incluye una jerarquía girada con escalas no uniformes y ejes personalizados. Se comprobó el marco de referencia, queda por medir el resultado de escala en ese caso combinado.
+- En Blender 5.2 con perfiles desechables pasaron --draw, --vertices, --measures, --plane, --precision, --transform-precision, --tools-precision, --mouse y --interaction. Durante K10 se corrigieron las coordenadas del cursor, luego se repitió --interaction en las cuatro escalas, --vertices con búsqueda, F9 por ratón y --precision. V → ampliar → Enter cambió de uno a cuatro puntos. Se verificaron Tab y Shift+A nativos fuera de grupo.
+- En el monitor al 125 %, los factores de Blender 0.8, 1, 1.2 y 1.5 produjeron tamaños efectivos de 100 %, 125 %, 150 % y 187,5 %. Se capturaron las posiciones de iconos y medidas en las cuatro esquinas con el panel N abierto, la entrada parcial 2.5;1c y su corrección. Eventos de teclado y ratón simulados. Falta revisión física de teclado y lectura visual manual, Blender 4.2 y prueba en varias vistas.
+- [Fase 3](render_engine_spec.md#9-integración-de-fase-3) pasó con la copia de prueba de Sketch-Engine 0.5.16 y el contenido del ZIP de K10. Mismos conteos de K9. Sin cambios en motor, Rust, SKM8, materiales ni perfil habitual. J6/R de cortes distintos por instancia sigue aparte.
+
+## 2026-12-31 · v1.10.9 · K9
+
+- Implementadas las medidas durante el dibujo de arcos y rectángulos girados. La flecha exacta evita el imán de semicírculo. El arco de tres puntos admite ajuste del radio antes de confirmar. Una entrada inválida se puede corregir con Retroceso.
+- La cinta muestra la posición de la guía a la distancia escrita. El transportador confirma el ángulo efectivo de la vista previa. El reescalado del grupo tras medir sigue requiriendo Enter. Se conservan los modos de escala cero, espejo, jaula con Ctrl y segmentos de bisel con rueda. La escala rápida con unidades usa la dimensión de referencia en el eje activo o la mayor de las dimensiones habilitadas. El eje personalizado usa la proyección de la caja.
+- Pasaron 86 pruebas Rust, compilación release, cuatro suites externas, 27 suites headless en Blender 5.2.0 LTS, validación de fuentes y ZIP, instalación y reapertura. Blender 4.4.3 pasó test_blender_v1109.py. En perfiles temporales de Blender 5.2 pasaron --tools-precision, --transform-precision, --precision, --measures y --plane.
+- El nuevo recorrido compara los vértices de la malla con los tres tipos de arco y el rectángulo girado. También prueba una guía de 50 cm, pendiente 1:12, escala de 3 m a 1,5 m, bisel inválido y cancelación, jaula de 2 m con pivote central y reescalado con cinta de 2 m a 1 m.
+- Repetida la [integración de Fase 3](render_engine_spec.md#9-integración-de-fase-3) con Sketch-Engine 0.5.16 sobre los ZIP de BlendSketch 1.10.8 y 1.10.9. Se obtuvieron los mismos recuentos de píxeles en ambas pruebas. El código del motor, los materiales, Rust y el formato SKM8 se conservaron.
+- Quedan por validar el teclado físico, el perfil habitual, las escalas de interfaz, Blender 4.2, la interacción manual de F9 y los recortes de instancias J6/R. No se repitieron todas las pruebas de interfaz históricas. El recorrido de Fase 3 mide imágenes del motor con una escena de prueba y no sustituye la comprobación visual del viewport en proyectos grandes.
+
+## 2026-12-30 · v1.10.8
+
+- **K8.0 — Validación y overlay.** Se endurecieron `parse_vcb_length_meters` y `parse_vcb_angle_or_slope_rad` en `operators/input.py` (rechazando signos dobles, entradas sin dígitos como `"` solo, pendientes con signos internos y valores no finitos) y se añadieron `signed_vcb_length` y `signed_vcb_angle_rad` con mensajes de dominio claros. `_measure_content` en `viewport_overlay.py` reconoce series sufijas (`5x`, `5*`) y `_draw_move_preview` acepta tanto `Vector` como `Matrix` 4×4 para reutilizar lotes GPU cacheados en copias de `Rotate`.
+- **K8.1 — Move y series (`operators/transform.py`).** Se unificaron `_refresh_dragging`, `_accept_drag` y `_accept_post_array`. El fallback al cielo usa `get_working_axes_world` (respeta `Sketch Axes`). Se añadieron `is_array_input` y el guard `pointer_moved` (evita desplazamientos aleatorios por redondeo subpíxel antes de mover el ratón o bloquear un eje). Se corrigió el bloqueo `X` cuando `typed_buffer` contiene unidades (`50cm` + `X` bloquea eje rojo; `5` + `X` mantiene `5x`), se limpió `typed_buffer` al entrar en `POST_ARRAY` tras clic y se conservó la entrada inválida con `measure_error` hasta corregirla con Retroceso. `_array_char` ignora `Ctrl`/`Alt`/`oskey`.
+- **K8.2 — Push/Pull clásico y múltiple (`operators/extrude.py`).** Se añadió `_multi_push_pull_local_params` compartido entre `_refresh` y `execute` para mantener paridad exacta en grupos escalados o girados. Se unificó `_accept` para clic, arrastre y Enter (con y sin texto). Se añadió `Alt` al soltar (`alt_pending`) para que `Alt+Z` no alterne *Espesor uniforme*, `TAB` actualiza `base_highlight_world` y `avg_normal_world`, y en modo `VECTOR` los bloqueos `X/Y/Z` y `DOWN_ARROW` funcionan incluso tras escribir una distancia. El doble clic de repetición se desactiva mientras hay entrada activa.
+- **K8.3 — Offset (`operators/offset.py`).** Se añadió `_offset_plane_scale` para convertir metros mundiales a locales en grupos escalados (usando `get_effective_world_matrix` también en selección) manteniendo compatibilidad con tokens F9 heredados sin `normal_local`. Se unificó `_accept`, se conserva el texto inválido y se marca `Distancia excesiva` si Rust no devuelve contornos, dejando el grafo intacto. Se desactivó el doble clic de repetición cuando hay entrada activa o en modo selección, y se permitió pasar `Alt+Z`.
+- **K8.4 — Rotate y series radiales (`operators/transform.py`).** Se añadió `parse_rotate_char` (soporta `:`, `%`, `°`, teclado latinoamericano y filtros de modificadores). `_refresh_step2_rotate` aplica la entrada numérica/pendiente al transportador, a la vista previa de elementos y a la vista previa cian de grupos copiados (`move_preview` con matriz de rotación 4×4). Se unificaron `_accept_step2` y `_accept_step3`, `BACK_SPACE` refresca la vista previa, `step == 3` permite salida por `F9`/`DEL`/`SPACE`/herramientas y el bloqueo `X` se reserva a `typed_buffer.isdigit()` para sufijos `3x`.
+- **Reexportaciones y compatibilidad.** Las seis funciones nuevas (`signed_vcb_length`, `signed_vcb_angle_rad`, `is_array_input`, `parse_rotate_char`, `_multi_push_pull_local_params`, `_offset_plane_scale`) se reexportaron en `modal_tools.py` para cumplir el contrato de `test_blender_v181.py`. No se modificó `rust_core/` (tras respetarse la denegación de lectura sobre `operations.rs`); la paridad `preview == apply` del núcleo compilado se comprobó en `tests/test_blender_v1108.py`.
+- **Dos hallazgos reales corregidos durante la QA de Viewport.** (1) Al iniciar `Move` con `G` en un vértice y teclear `50cm` sin mover el ratón, el redondeo subpíxel en el snap (`~6 mm` en `+Y`) elegía dirección automáticamente en vez de mostrar `"Marca la dirección"`; resuelto con `pointer_moved`. (2) Al tener `50cm` escrito en `Move` y pulsar `X`, la tecla se interpretaba como sufijo multiplicador (`50cmx`) en vez de bloquear el eje rojo; resuelto limitando el sufijo a `self.typed_buffer.isdigit()` en `Move` y `Rotate`.
+- **Verificación ejecutada sobre `D:/workspace/BlendSketch-1.10.8`:**
+  - `build.ps1`: 86/86 pruebas unitarias Rust (`cargo test --offline --no-default-features`), compilación Release, `.pyd` actualizado, **26/26** suites headless en Blender 5.2.0 LTS (incluida la nueva `test_blender_v1108.py` y `test_blender_v181.py`), `extension build`, `extension validate` (fuentes y ZIP) y verificación SHA256 de `dist/sketch_mode_core-1.10.8.zip`.
+  - 4 suites Python externas: `check_v197_offline.py`, `check_v198_offline.py`, `check_v199_offline.py`, `check_v1103_offline.py` (todas PASS).
+  - Blender 5.2.0 LTS en perfiles temporales (monitor 2, `BS_QA_Y=900`, `BS_QA_HEIGHT=640`): `--install-only` (`RESTART PASS`), `--transform-precision`, `--precision`, `--measures`, `--copy`, `--linked` (malla densa 106.260 aristas, mediana `0.558 ms` / `0.563 ms`), `--draw` y `--plane` (todos `BLENDSKETCH VIEWPORT PASS`).
+  - Blender 4.4.3 en segundo plano: `test_blender_v1108.py` (`V1.10.8 PASSED`) y `--install-only` (`BLENDSKETCH RESTART PASS 4.4.3`).
+- **Pendiente / no ejecutado:** Blender 4.2 (no existe el ejecutable en `C:\Program Files\Blender Foundation\Blender 4.2\blender.exe`), teclado físico y escala de interfaz del perfil habitual, recorridos `--mouse`/`--faces`/`--cleanup`/`--vertices`/`--materials` no repetidos en v1.10.8, y validación conjunta independiente con Sketch-Engine.
+
+## 2026-12-30 · v1.10.7
+
+- K7 amplía las medidas de K6. Línea, Rectángulo, Círculo y Polígono actualizan el contorno al teclear y confirman con clic o Enter. Rectángulo permite escribir 2,5;1,2 para lados de 2,5 m y 1,2 m. Las entradas incorrectas se pueden corregir antes de crear geometría. La cantidad de segmentos o lados se previsualiza antes de aceptar la configuración.
+- Se verificó el análisis de medidas en Blender 4.4.3 y 5.2.0 LTS. En la interfaz de Blender 5.2 la prueba --precision comparó los vértices en coordenadas mundiales con la vista previa de un rectángulo, una línea de 50 cm, un octágono de 50 cm de radio y un círculo de 24 segmentos y 25 cm de radio. Se comprobaron medidas incompletas, radio cero, número de lados inválido y corrección con Retroceso.
+- Pasaron la instalación y reapertura, --precision, --measures, --draw y --plane con perfiles temporales y eventos simulados. Se mantuvieron el código fuente Rust, el formato SKM8 y la integración de materiales. Pendientes el teclado físico, la escala de interfaz habitual, Blender 4.2 y la validación conjunta con Sketch-Engine.
+
+## 2026-12-30 · v1.10.6
+
+- K6. El indicador de medida en la región 3D activa sigue al ratón independientemente de la captura. Muestra en azul el valor en vivo y en amarillo la entrada del teclado. El panel N de BlendSketch permite elegir entre Junto al cursor, Al escribir y Clásico. Las medidas usan los valores de las herramientas existentes. Se conserva el núcleo Rust, el formato SKM8 y el panel de materiales de la versión anterior.
+- La prueba de K6 en Blender 4.4.3 y 5.2 verificó entrada, cancelación, modos, unidades y 150 posiciones con cinco escalas de interfaz. Con el instalador en perfiles temporales de Blender 5.2 se comprobó un rectángulo de 2 × 1,5 m, la entrada 50cm de línea, Retroceso, Esc, los segmentos de círculo, el bisel con 6s y 2cm, la escala cero y una serie de Move con *5.
+- Se verificaron la reapertura del ZIP instalado, los recorridos de dibujo, copias y plano de trabajo. Se utilizaron eventos simulados en la segunda pantalla. Quedan por comprobar el teclado y el perfil habituales, Blender 4.2 y la visualización conjunta con Sketch-Engine.
+
+## 2026-12-30 · v1.10.5
+
+- Se integraron la fase 2 de materiales del usuario y K5. Se conserva el código de viewport_overlay.py de la versión modificada. El núcleo de Rust sigue siendo el de K5. Se mantienen las 28 herramientas y se registran 98 clases.
+- El panel de materiales filtra por nombre, muestra doce resultados por página y reconoce las asignaciones por objeto. El cambio o retiro de una textura desconecta las cadenas PBR del complemento y mantiene enlaces nativos independientes. Cambiar las dimensiones de una imagen conserva su fuente de coordenadas, los reflejos de X e Y y el factor Z.
+- La importación valida primero el conjunto de imágenes y separa las copias sRGB y Non-Color de un mismo archivo. Las pruebas cubren un PNG dañado, los cambios de normal a bump y a color simple, el filtro de 51 materiales y la selección de vértices en una malla pintada con UV.
+- Se probaron materiales, K5 y su integración en Blender 4.4.3 y 5.2.0 LTS. En perfiles temporales de 5.2 se verificaron el ZIP tras reiniciar, ambas pestañas de materiales, la paginación, Deshacer y Rehacer de vértices y Shift + A con eventos simulados.
+- Sigue K6 en v1.10.6. Quedan pendientes la validación conjunta con Sketch-Engine, el perfil habitual del usuario y Blender 4.2.
+
+## 2026-12-30 · Fase 2 Materiales (sobre v1.10.3)
+
+- Panel dedicado `VIEW3D_PT_blendsketch_materials` (`N -> BlendSketch -> Materiales (Paint Bucket)`) con pestañas **En el modelo** y **Biblioteca**, creación de materiales desde color o desde imagen/pack PBR (`sketch_mode.create_textured_material`), y editor en vivo para cualquier material nativo de Blender (`Color / Tinte`, `Opacidad`, `Ancho/Alto (m)` con bloqueo de proporción y sección colapsable `Ajustes PBR` para Cycles/EEVEE).
+- Detección automática de mapas hermanos (`roughness`, `metallic`, `normal`, `bump`/`height`) en `Non-Color` compartiendo `Sketch_Mapping` (`1 UV = 1 m`), con `Sketch_Tint` (`MIX RGBA MULTIPLY`) compatible con `Sketch-Engine` Fase 1 (`Blanco / Color / Textura`).
+- Los getters del editor y el dibujado del panel son de solo lectura y nunca crean materiales automáticamente. Se conservaron las 28 herramientas de `TOOLS`, el formato `SKM8` y `rust_core`.
+
+## 2026-12-30 · v1.10.4
+
+- K5. En modo Vértices, V abre un menú que también está en Tab, en la cabecera y en el panel N. Ctrl y las teclas más y menos del teclado numérico amplían y reducen la selección. Los tres atajos se pueden personalizar.
+- El núcleo Rust recorre vecinos, componentes y caminos de mínima longitud mundial. Tiene en cuenta los cortes y la edición de geometría oculta. La selección por cota global parte de un punto. El plano temporal de K4 permite seleccionar puntos coplanares sin selección previa. Ambas consultas usan una tolerancia de 0,1 mm.
+- Se probó la selección en Blender 4.4.3 y 5.2.0 LTS, incluida la conservación de los datos SKM8 y la revisión. El ZIP se instaló en perfiles temporales de Blender 5.2 y se verificó su activación tras reiniciar. En la segunda pantalla, con eventos simulados, se comprobó el paso de uno a cuatro puntos, Deshacer, Rehacer, reducción a un punto, apertura de V y cancelación. También se repitió la prueba de dibujo de Shift + A.
+- Sigue K6, entrada de medidas junto al cursor. Quedan pendientes el teclado físico, las preferencias habituales, Blender 4.2 y la validación independiente de Sketch-Engine.
+
+## 2026-12-30 · v1.10.3
+
+- K4. Shift + W, Tab y panel N permiten fijar un plano de dibujo a partir de una cara visible de Blender o de BlendSketch, tres puntos o los ejes del grupo. R gira el marco 90°. Esc conserva el anterior, Retroceso libera el plano y el panel N ofrece el mismo control.
+- El plano se almacena temporalmente en el espacio local del grupo activo y se libera al cambiar de grupo o cargar un archivo. No depende de que la cara original siga visible. La proyección se limita al dibujo. Se conservan los ejes habituales de las transformaciones y los datos SKM8.
+- El motor de inferencias en Rust distingue el vértice real de su proyección y conserva la guía de origen. Las pruebas cubren 120 combinaciones de posición, bloqueo y pendiente, además de los rayos paralelos y las guías de otro grupo. La prueba v1.8.1 detectó dos funciones sin exportar en modal_tools y pasó después de reexportarlas.
+- Se verificó el marco con grupos rotados, escala no uniforme e instancias en Blender 4.4.3 y 5.2.0 LTS. En la segunda pantalla se usaron eventos simulados con el ZIP en perfiles temporales de Blender 5.2. Se comprobó un rectángulo de 2 × 1 m, un círculo y una línea sobre la misma pendiente, incluso después de ocultar la malla de referencia. Se repitió el recorrido de dibujo con Shift + A y la instalación con reinicio.
+- Quedan por verificar el teclado y la escala de interfaz del perfil habitual, Blender 4.2 y las pruebas independientes de cortes de instancias en Sketch-Engine. La próxima fase K5 corresponde a selección avanzada de vértices.
+
+## 2026-12-30 · v1.10.2
+
+- K3. Clean Up desde Alt + C, Tab, panel N y menú contextual. El informe se inicia en la selección o el grupo si no hay selección. S alterna el alcance y desactiva las correcciones. La previsualización deja intactos los bytes de SKM8, la revisión y la selección. Se confirma con Enter.
+- D conserva una copia de los registros duplicados compatibles y de las líneas aisladas paralelas dentro de la tolerancia. F trata las caras sin área útil o con vértices repetidos. M permite retirar por separado caras válidas de hasta 1 mm² conservando sus bordes. G conecta extremos libres con pareja única y crea vacíos para evitar rellenar automáticamente. Se preservan los materiales, curvas, cotas, guías e instancias. I permite autorizar la edición de la malla compartida.
+- Verificación del núcleo con casos de geometría antigua, ambigüedad, cruce, ranuras estrechas, vanos, pintura y escalas. Una prueba adicional con 1.200 líneas OBJ sintéticas conservó las 600 originales. Al repetir el análisis no quedaron cambios propuestos.
+- Prueba de K3 en Blender 4.4.3 y 5.2.0 LTS. Validación de la extensión, instalación y reinicio en un perfil desechable. En la segunda pantalla se simularon eventos de Blender en --cleanup y --faces. Se verificó la anulación de tres correcciones en un paso y la recuperación de la selección original.
+- Los extremos sin pareja no se corrigen automáticamente. Un cierre que cambiaría otra cara bloquea el conjunto de cierres. Reducir la selección permite aislarlo. La distancia es mundial y se mide en el objeto activo. Quedan pendientes el perfil y teclado habituales, Blender 4.2 y las pruebas independientes de cortes de instancias en Sketch-Engine. Siguiente fase K4, inferencias y planos de trabajo.
+
+## 2026-12-30 · v1.10.1
+
+- K2. Crear caras / Make Face se abre dentro del grupo con Alt + F, Tab, el panel N o el menú contextual. El núcleo busca regiones planas con el borde completo seleccionado, omite las caras existentes y protege por defecto las islas interiores. H permite incluirlas. Las aberturas conectadas al borde exterior requieren revisar la vista previa.
+- C propone una arista de cierre entre dos extremos de la misma cadena simple. Límite por defecto de 1 mm medido en el mundo. Se admiten coma, punto y valores positivos de hasta 100 mm. Se comprueban cruces, escala, incidencias y validez del plano. La previsualización usa una copia del grafo. Los cortes afectan a la vista y se avisa si los datos son compartidos.
+- Se comprobó el área de la malla con un hueco protegido y con relleno, la selección resultante y la revisión sin cambios en la vista previa. Prueba K2 en Blender 4.4.3 y 5.2.0 LTS. En el núcleo se comprobaron además lotes de 15 contornos horizontales, verticales e inclinados.
+- En Blender 5.2 se validó el ZIP y su instalación y reinicio en perfiles temporales. Los recorridos --faces y --draw probaron eventos simulados de Blender. Se comprobó que Esc conserva el original y que un solo Ctrl + Z recupera las aristas seleccionadas y elimina el cierre. Rehacer restaura las caras nuevas.
+- Siguen pendientes Blender 4.2, el teclado físico del perfil habitual y los cortes de instancias con Sketch-Engine. Se mantiene la versión anterior por separado. K3 corresponde a Clean Up con diagnóstico antes de aplicar cambios.
+
+## 2026-12-30 · v1.10.0
+
+- K0. Las 16 suites de la base v1.9.9 pasaron en Blender 5.2. Se conservó la versión anterior.
+- K1. Menú Shift + A con 13 opciones, búsqueda nativa bilingüe y las tres últimas herramientas del menú durante la sesión. El primer clic define el inicio. La barra T agrupa cinco variantes nuevas. El polígono conserva sus lados independientemente del círculo. Texto CAD queda interno por compatibilidad y las etiquetas con guía se mantienen.
+- Se comprobó la versión nueva en Blender 5.2 con las suites de fondo y los recorridos general, mouse, linked, copy y draw. El último recorrido confirmó que buscar plano activa el rectángulo, circulo activa el círculo y el atajo de Blender se recupera al salir del grupo. También se probó test_blender_v1100.py con Blender 4.4.3.
+- Quedan pendientes el teclado físico del perfil habitual, Blender 4.2 y la combinación de cortes de instancias con el motor de render. Se usaron perfiles aislados de Blender. Se mantuvo intacto el renderizador.
+- Siguiente entrega propuesta, v1.10.1 para crear caras y revisar contornos antes de confirmar.
+
+## 2026-12-30 · v1.9.9
+
+- Menú de edición con Tab, interruptores del panel N, bisel y normales. Selección de vértices con clic y caja, edición de líneas ocultas y suavizadas. Corregido el clic en la arista con identificador cero.
+- Aplanado exacto por teclado y jaula, vista previa y protección de grupos compartidos o con hijos. Un cubo aplanado en X, Y o Z dejó cuatro vértices, cuatro aristas y una cara en las pruebas.
+- Se conserva la selección de puntos al transformar, las cotas existentes y el material de las facetas creadas al plegar una cara del cubo de prueba. Sin cambios de formato SKM8 ni del renderizador.
+- Se actualizó la prueba de reajuste test_blender_v191.py para el nuevo factor cero. No se ejecutó Blender.
+
+## 1. Historial de Lo Implementado (v0.1.0 → v1.9.6)
 
 ### ✅ Fases Base (`v0.1.0` – `v0.6.x`) — Motor CAD, Topología y Grupos
 - [x] **Núcleo Rust `f64` + PyO3 (`abi3-py311`)** con persistencia binaria en `.blend`, soporte `Undo/Redo` y sincronización rápida `foreach_set`.
@@ -172,6 +348,70 @@
 - [x] El ZIP instalado en un perfil temporal pasó la prueba de Viewport. Con eventos simulados se inició Círculo y se abrió F9. Los reajustes por API de 1, 2 y 3 m con 12, 24 y 16 segmentos dieron una sola figura. Ctrl+Z y Ctrl+Shift+Z pasaron. Se centró la vista de la prueba de Flip para pantallas bajas.
 - SKM8 y el motor de render permanecen sin cambios.
 
+### v1.9.3 — Corrección de la jaula en subgrupos (2026-12-29, local)
+
+- El arrastre de un tirador X funcionaba en un hijo de un grupo girado 0,38 rad. Al fijar el factor en 2 mediante el campo real de F9, el giro mundial se duplicaba a 0,76 rad. Al restaurar con Undo, los canales del padre ya estaban disponibles y su matriz evaluada seguía en identidad.
+- `hierarchy.set_object_world_matrix` deja como última escritura la base local calculada con la jerarquía, incluida `matrix_parent_inverse`. La prueba v193 reproduce el fallo anterior con giro, traslación y una inversa distinta de identidad.
+- 64/64 pruebas Rust, Release, 13 suites en segundo plano en Blender 5.2, validación del manifiesto, ZIP y prueba general de Viewport. Instalación temporal, registro y suites v191–v193 en 4.4.3.
+- `python tests/run_viewport_qa.py --mouse` usa el ZIP en un perfil temporal. Comprueba con eventos de ventana el radio y los segmentos, la cancelación y el arrastre de la jaula, su factor, los arcos, el cambio de chaflán a redondeo vinculado y el historial. No requiere controlar el puntero del sistema.
+- Sin cambios en Rust, SKM8 ni el motor de render. Copia local, sin publicación.
+
+### v1.9.4 — Verificación de la fase I (2026-12-29, local)
+
+- I1–I3. Pasaron agrupación mixta y anidada, preservación de objetos nativos, copia y Explode, cursor y cambio de herramienta. En Viewport se comprobaron los iconos GPU y el indicador + de Flip, con copia al soltar el arrastre.
+- I4. El recorrido de Alt+P selecciona Clásico, Individual, Vectorial y Normales. Se acortaron las etiquetas de dos casillas que se recortaban en F9. Espesor uniforme se alterna en una esquina de dos caras extruidas 0,5 m. La instancia conserva la malla y Undo restaura ambas caras seleccionadas.
+- I5–I6. Nueva regresión en una jerarquía de tres niveles con giro y traslación. Comprueba selección CAD y de subgrupo, pivotes, matrices y geometría al deshacer y rehacer. Se probó el tirador de esquina con Ctrl, el polígono de seis lados y los ajustes de F9.
+- Arco por Centro ignoraba las letras de la unidad. Se reprodujo un radio de 50 m al escribir 50cm. Ahora usa el lector común. Se probaron 50cm, 500mm, coma decimal, media pulgada, entradas inválidas y un sector de -90° cambiado a 180° mediante F9.
+- 64/64 pruebas Rust, Release, 14 suites Blender 5.2.0 LTS, fuentes y ZIP validados, Viewport general y prueba --mouse. En Blender 4.4.3 pasaron v182 y v190 a v194. Instalación y reinicio en perfiles temporales en ambas versiones.
+- No se modificaron las fuentes Rust, el formato SKM8 ni el motor de render. La entrega es local.
+
+### Fase R — Aristas nativas y Loop Cut (2026-12-29)
+
+- Blender 5.2.0 LTS en Windows. Prueba local de los paquetes 1.9.4 y 0.5.16 en perfiles temporales, con ambos órdenes de instalación y un control con el motor solo. En cada configuración se probaron Workbench y Sketch-Engine en modo Sólido. Se conservaron nueve capturas por modo.
+- La previsualización nativa de Ctrl+R fue visible en los seis casos. Esc dejó el cubo en 8 vértices, 12 aristas y 6 caras. El corte central confirmado produjo 12 vértices, 20 aristas y 10 caras. El estado CAD serializado permaneció intacto. Se verificó que el color del tema se restaurara.
+- En Objeto con Wire a 1,00 aparecen las diagonales de triangulación CAD. A 0,99 desaparecen junto con las líneas coplanares del corte nativo. Ambos modos coinciden. Las marcas HIDDEN del prisma se conservaron.
+- Se añadió `tests/viewport_phase_r.py` y el informe local `dist/BlendSketch-1.9.4-Fase-R.html`. Sin cambios de código en los complementos ni nuevo instalador. No se repitió la compilación de Rust en esta fase de diagnóstico.
+
+### v1.9.5 · Suprimir y copias de Move (2026-12-29, local)
+
+- [x] J1. En v1.9.4, Supr desde la raíz eliminó dos padres y dejó sus dos hijos sueltos. El operador de Blender suprimía solo los objetos seleccionados. La v1.9.5 incluye sus descendientes al borrar árboles CAD desde la vista 3D y respeta las ramas protegidas. Dentro del grupo, Supr y X invocan directamente la acción con historial. No se cambió Explotar.
+- [x] J2a. Mover y Rotar duplican los árboles con datos independientes. Cada árbol conserva sus propios vínculos internos. La copia de la malla conserva sus atributos y el estado SKM8. Al acceder a su geometría, se crea un contexto CAD independiente. Se conservan las instancias anteriores y los componentes explícitos.
+- [x] J2b. Al simular el carácter * en la tecla PLUS con Shift en la versión anterior, el campo recibió solo el 5. El teclado numérico sí funcionaba. Se prioriza el carácter de teclado y se mantiene el respaldo por código de tecla. El campo acepta también centímetros durante Move. Una operación nueva o Ctrl+Z termina la serie anterior sin heredar sus valores.
+- [x] 64 pruebas Rust, compilación Release, 15 suites en Blender 5.2.0 LTS, validación de fuentes y del ZIP. En 4.4.3 pasaron las suites v191 y v195. Prueba de guardado y reapertura con grupos anidados, mallas nativas y componentes vinculados. El núcleo Rust, SKM8 y Sketch-Engine se mantienen sin cambios.
+- [x] En el ZIP instalado en un perfil temporal de 5.2, `--copy` comprobó la arista con G, 2 m y *5, /5, 3x y teclado numérico, deshacer y rehacer. Con M y clics confirmó *5, un nuevo G sin arrastre de valores y 50cm. Se probaron dos raíces con sus hijos y tres subgrupos con uno protegido. Se verificó Undo/Redo en raíz y Undo de Supr y X en el grupo.
+
+- [x] En perfiles temporales de Blender 5.2 pasaron también el recorrido general del Viewport, la prueba de controles F9 con ratón y el reinicio con la extensión instalada.
+
+### v1.9.6 · Move y vínculos (2026-12-29, local)
+
+- [x] Ctrl o C copia de forma independiente. Al soltar Alt sin un gesto de navegación se activa la instancia de grupo. Alt+D duplica grupos seleccionados y Ctrl+L vincula datos al activo conservando hijos y matrices. Cotas pasa a Alt+Shift+D por defecto.
+- [x] La vista previa cian (+) o violeta (L) desplaza los contornos en GPU. La medida numérica funciona antes del clic. Se comprobó la cancelación, sin crear mallas ni objetos durante el arrastre, y el cambio de *3 a /4 mediante las propiedades de F9.
+- [x] Pasaron 64 pruebas Rust y 16 suites de Blender 5.2, compilación, manifiesto y ZIP. La prueba v196 en 4.4.3 y 5.2 cubre matrices con padre girado y escalado, hijos CAD y nativos, rechazo de selecciones incompatibles, vínculos, edición y reapertura. Se probaron el recorrido general, el ratón, --copy, --linked y --install-only en perfiles temporales de 5.2. La prueba de ratón y el recorrido general precedieron al ajuste final de la cabecera y el indicador del cursor.
+- [x] Recorrido --linked en Workbench y Sketch-Engine 0.5.16, con capturas en qa196. Una malla hija de 106 260 aristas usa la caja envolvente durante la previsualización. Medianas observadas de la actualización Python para Move y copia en Workbench de 0,506 y 0,688 ms, y en Sketch-Engine de 0,584 y 0,608 ms. Muestra local breve de eventos simulados. Excluye el dibujo de la GPU y no mide la tasa de cuadros.
+- Pendiente comprobar en el perfil habitual, Blender 4.2 y recortes diferentes sobre instancias compartidas. Se conserva sin cambios el código de Sketch-Engine y la persistencia SKM8.
+
+### v1.9.7 · Bisel interactivo y normales
+
+- [x] J4. Recálculo en Rust con selección por componentes, volumen firmado, referencia en superficies abiertas y aviso de ambigüedades. Shift+N, menú contextual y panel N.
+- [x] J5. Herramienta Bevel junto a Offset. Movimiento horizontal con Shift, rueda de 1 a 64 segmentos, entrada numérica y vista previa. Pintura al final.
+- [x] 66 pruebas Rust, compilación release y tests/check_v197_offline.py con Python del sistema. No se ejecutó Blender. Se conserva SKM8.
+- [ ] Verificar registro, instalación, selección con ratón, escala de interfaz, deshacer, F9, atajos y persistencia en Blender.
+
+### v1.9.8 · J6 sin Blender (2026-12-30)
+
+- [x] El orden de objetos decidía empates y el dibujo consultaba planos independientes del Mesh exportado. La malla compartida ahora prioriza la instancia abierta y después su rama. Desempata por cantidad y ecuación de los planos. El panel informa de la fuente en conflicto. Las superficies de las instancias siguen compartiendo un solo corte. Evitar duplicaciones silenciosas.
+- [x] Sincronizados recorte de contornos, selección, perfiles, suavizados y velo de atenuación. Recuperadas las aristas sueltas en la malla seccionada. Se conservan SKM8 y el código de Sketch-Engine.
+- [x] Se ensayaron 0,65 m y 1,40 m, cambio de orden, edición, planos equivalentes, caché, restauración y separación con objetos simulados y núcleo real. Bisel de 2 cm con cada cantidad de segmentos de 1 a 64, normales, cotas, materiales y SKM5–SKM8 en Python externo. Ver tests/check_v198_offline.py y tests/check_v197_offline.py.
+- [ ] Los recorridos viewport_sections.py y viewport_mouse_qa.py incluyen aserciones nuevas sin ejecutar. Falta comprobar el ZIP en Blender, el orden de la barra, avisos, F9, Undo/Redo, aislamiento y Rayos X con y sin Sketch-Engine. Las pruebas simuladas no miden la salida GPU.
+
 ## 2. Hoja de ruta restante
 
-Comprobar manualmente F9 y los tiradores de la jaula con el ratón. Probar en Blender 4.2. Ver [next_steps.md](next_steps.md).
+- [x] K8 / v1.10.8. Precisión en Move, Push/Pull, Offset y Rotate.
+- [x] K9 / v1.10.9. Precisión de arcos, rectángulo girado, guías, escala y bisel.
+- [x] K10 / v1.10.10. Revisión de interacción, accesos, mensajes, escala de cursor y salida de grupo.
+- [x] K11 / v1.10.11. Rectángulo sobre cara y filtro de imanes traseros en Rust.
+- [x] K12 / v1.10.12. Precisión de Scale por dimensión, pullback lineal bajo cizalla y política híbrida en grupos cerrados.
+- [ ] Incidencia independiente en `Shift+A` (`"arco"` en `1160 × 610` con `BS_QA_UI_SCALE=1.5`).
+- [ ] J6/R. Regresión integrada de instancias con planos de corte distintos y Fase 3 con el paquete `37f2f359...` cuando se aporte.
+
+Ver [next_steps.md](next_steps.md). Quedan la verificación con teclado físico y preferencias del usuario y la prueba en 4.2, cuyo ejecutable no está disponible.

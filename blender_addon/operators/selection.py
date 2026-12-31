@@ -6,7 +6,7 @@ from bpy_extras import view3d_utils
 from mathutils import Vector
 
 from ..hierarchy import (
-    KERNEL,
+    KERNEL, displayed_clip_planes,
     delete_sketch_group_hierarchy,
     ensure_sketch_context,
     enter_sketch_context,
@@ -50,8 +50,21 @@ class SKETCH_OT_select(bpy.types.Operator):
     """Selecciona caras/aristas o Grupos del nivel actual (Clic, Shift+Clic, Doble/Triple Clic, Caja) y entra/sale de Grupos"""
 
     bl_idname = "sketch_mode.select"
-    bl_label = "Sketch Select"
+    bl_label = "Select"
     bl_options = {'REGISTER', 'UNDO'}
+
+    @staticmethod
+    def _controls(context, obj, vp, size, a, b, radius, mode):
+        cid = ensure_sketch_context(obj)
+        KERNEL.select_control_vertices(
+            cid, vp, _mat4_to_cols_array(get_effective_world_matrix(obj)), size,
+            a, b, radius, mode, displayed_clip_planes(obj),
+        )
+        for other in list(context.selected_objects):
+            if other != obj:
+                other.select_set(False)
+        obj.select_set(True)
+        context.view_layer.objects.active = obj
 
     def _handle_point_click(self, context, mx: float, my: float, click_count: int, sel_mode: str):
         region = context.region
@@ -59,7 +72,7 @@ class SKETCH_OT_select(bpy.types.Operator):
         if region is None or rv3d is None:
             return
 
-        is_xray = _is_viewport_xray_active(context)
+        is_xray = _is_viewport_xray_active(context) or context.scene.sketch_snaps.edit_hidden
         edit_obj = get_editing_context_object(context)
         origin = view3d_utils.region_2d_to_origin_3d(region, rv3d, (mx, my))
         direction = view3d_utils.region_2d_to_vector_3d(region, rv3d, (mx, my)).normalized()
@@ -67,6 +80,11 @@ class SKETCH_OT_select(bpy.types.Operator):
         dir_arr = [float(direction.x), float(direction.y), float(direction.z)]
         vp_cols = _mat4_to_cols_array(rv3d.perspective_matrix)
         vp_size = [float(region.width), float(region.height)]
+
+        if edit_obj and context.scene.sketch_snaps.edit_vertices:
+            self._controls(context, edit_obj, vp_cols, vp_size, [mx, my], [mx, my],
+                           9.0 * context.preferences.system.ui_scale, sel_mode)
+            return
 
         # 1. Evaluar tanto los Subgrupos cerrados hijos de `edit_obj` como la geometría suelta editable de `edit_obj`
         hit_child_grp, grp_t = _pick_level_child_group(context, mx, my, edit_obj)
@@ -91,7 +109,7 @@ class SKETCH_OT_select(bpy.types.Operator):
                 10.0,
                 bool(is_xray),
             )
-            if k != "NONE" and eid > 0:
+            if k in {"EDGE", "FACE"}:
                 t_cand = float('inf')
                 picked_f = KERNEL.pick_face(int(cid), orig_arr, dir_arr, mat_cols)
                 if picked_f is not None:
@@ -193,13 +211,17 @@ class SKETCH_OT_select(bpy.types.Operator):
         if region is None or rv3d is None:
             return
 
-        is_xray = _is_viewport_xray_active(context)
+        is_xray = _is_viewport_xray_active(context) or context.scene.sketch_snaps.edit_hidden
         edit_obj = get_editing_context_object(context)
         is_crossing = x1 < x0
         mn = [float(min(x0, x1)), float(min(y0, y1))]
         mx = [float(max(x0, x1)), float(max(y0, y1))]
         vp_cols = _mat4_to_cols_array(rv3d.perspective_matrix)
         vp_size = [float(region.width), float(region.height)]
+
+        if edit_obj and context.scene.sketch_snaps.edit_vertices:
+            self._controls(context, edit_obj, vp_cols, vp_size, mn, mx, 0., sel_mode)
+            return
 
         editable_targets = _find_editable_sketch_targets(context)
         if sel_mode == "REPLACE":
@@ -310,7 +332,7 @@ class SKETCH_OT_select(bpy.types.Operator):
                         "ADD": " [Ctrl: Sumar +]",
                         "SUBTRACT": " [Ctrl+Shift: Restar -]",
                     }
-                    context.area.header_text_set(f"Sketch Select | Caja de {mode_str}{mod_badges.get(self.sel_mode, '')}")
+                    context.area.header_text_set(f"Select | Caja de {mode_str}{mod_badges.get(self.sel_mode, '')}")
             return {'RUNNING_MODAL'}
 
         if event.type == 'LEFTMOUSE' and event.value == 'RELEASE':
@@ -341,51 +363,98 @@ class SKETCH_OT_select(bpy.types.Operator):
             context.area.tag_redraw()
 
 
+def _deletion_tree(root):
+    # Snapshot before deleting anything. Never orphan a protected child.
+    nodes = [root]
+    for obj in nodes:
+        if (is_sketch_group_locked(obj) or obj.library or obj.override_library
+                or is_sketch_section_plane(obj)):
+            return None
+        nodes.extend(obj.children)
+    return nodes
+
+
+class SKETCH_OT_delete_roots(bpy.types.Operator):
+    """Borrar los grupos cerrados seleccionados con sus hijos"""
+    bl_idname = "sketch_mode.delete_roots"
+    bl_label = "Borrar grupos y su contenido"
+    bl_options = {'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return (context.area is not None and context.area.type == 'VIEW_3D'
+                and context.mode == 'OBJECT' and get_editing_context_object(context) is None
+                and any(is_sketch_group(o) and o.parent is None
+                        and (o.children or is_sketch_group_locked(o))
+                        for o in context.selected_objects))
+
+    def invoke(self, context, event):
+        if event.type == 'X':
+            return context.window_manager.invoke_confirm(self, event)
+        return self.execute(context)
+
+    def execute(self, context):
+        # Blender's default Delete unparents unselected children. Expand only
+        # CAD roots, then let Blender handle scene links and mixed selections.
+        selected = list(context.selected_objects)
+        targets = set(selected)
+        for root in selected:
+            if not is_sketch_group(root) or root.parent is not None:
+                continue
+            tree = _deletion_tree(root)
+            if tree is None or any(obj.name not in context.scene.objects or len(obj.users_scene) > 1 for obj in tree):
+                self.report({'WARNING'}, f"Se conserva el grupo protegido '{root.name}'")
+                targets.difference_update([root, *root.children_recursive])
+            else:
+                targets.update(tree)
+        if not targets:
+            return {'CANCELLED'}
+        with context.temp_override(selected_objects=list(targets)):
+            return bpy.ops.object.delete(use_global=False, confirm=False)
+
+
 class SKETCH_OT_delete_selected(bpy.types.Operator):
     """Borra las caras/aristas seleccionadas o los Grupos/Subgrupos seleccionados del nivel actual (Supr / X)"""
 
     bl_idname = "sketch_mode.delete_selected"
     bl_label = "Borrar Selección Sketch"
-    bl_options = {'REGISTER', 'UNDO'}
+    bl_options = {'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return (context.mode == 'OBJECT' and (context.area is None or context.area.type == 'VIEW_3D')
+                and get_editing_context_object(context) is not None)
 
     def execute(self, context):
         edit_obj = get_editing_context_object(context)
-        editable_targets = _find_editable_sketch_targets(context)
-        deleted_any = False
-
-        for cand in list(editable_targets):
-            cid = ensure_sketch_context(cand)
-            f_sel, e_sel = KERNEL.selection_counts(cid)
-            if f_sel > 0 or e_sel > 0:
-                KERNEL.delete_selected(cid)
-                deleted_any = True
-                rem_v, rem_e, _ = KERNEL.context_stats(cid)
-                if rem_v == 0 and rem_e == 0 and cand != edit_obj and len(cand.children) == 0:
-                    old_mesh = cand.data
-                    bpy.data.objects.remove(cand, do_unlink=True)
-                    if old_mesh is not None and old_mesh.users == 0:
-                        bpy.data.meshes.remove(old_mesh)
-                else:
-                    sync_rust_to_blender_mesh(cand, cid)
+        if edit_obj is None or is_sketch_group_locked(edit_obj):
+            return {'CANCELLED'}
+        cid = ensure_sketch_context(edit_obj)
+        deleted_any = any(KERNEL.selection_counts(cid)) or bool(KERNEL.get_selected_vertices(cid))
+        if deleted_any:
+            KERNEL.delete_selected(cid)
+            sync_rust_to_blender_mesh(edit_obj, cid)
 
         # Borrar también cualquier Grupo/Subgrupo cerrado seleccionado en el nivel actual (salvo si está Bloqueado)
         sel_groups = [
             o for o in list(context.selected_objects)
-            if is_sketch_group(o) and o != edit_obj and o.parent == edit_obj
+            if not context.scene.sketch_snaps.edit_vertices and is_sketch_group(o) and o != edit_obj and o.parent == edit_obj
         ]
         if sel_groups:
             for grp in sel_groups:
-                if is_sketch_group_locked(grp):
-                    self.report({'WARNING'}, f"'{grp.name}' está bloqueado y no se puede borrar")
+                tree = _deletion_tree(grp)
+                if tree is None or any(len(node.users_scene) > 1 for node in tree):
+                    self.report({'WARNING'}, f"Se conserva '{grp.name}' por protección o uso en otra escena")
                     continue
                 if grp.name in bpy.data.objects:
                     delete_sketch_group_hierarchy(grp)
                     deleted_any = True
-            if edit_obj is not None and edit_obj.name in bpy.data.objects:
+            if deleted_any:
                 edit_obj.select_set(True)
                 context.view_layer.objects.active = edit_obj
 
         if deleted_any:
+            save_edit_history(context)
             if context.view_layer is not None:
                 context.view_layer.update()
             if context.area is not None:
@@ -396,7 +465,7 @@ class SKETCH_OT_delete_selected(bpy.types.Operator):
 
 
 # =============================================================================
-# 12. SKETCH ERASER (Borrador E: Borrar, Ctrl Suavizar SOFT, Shift Ocultar, Ctrl+Shift Mostrar)
+# 12. SKETCH ERASER (Borrador Alt+X: Borrar, Ctrl Suavizar SOFT, Shift Ocultar, Ctrl+Shift Mostrar)
 # =============================================================================
 def _eraser_mode_and_color(ctrl: bool, shift: bool):
     if ctrl and shift:
@@ -417,7 +486,7 @@ def _pick_eraser_at_px(context, edit_obj, ctx_id: int, mx: float, my: float, mod
     vp_cols = _mat4_to_cols_array(rv3d.perspective_matrix)
     mat_cols = _mat4_to_cols_array(get_effective_world_matrix(edit_obj))
     is_xray = _is_viewport_xray_active(context)
-    inc_hs = (mode == "UNSOFTEN_UNHIDE") or is_xray
+    inc_hs = (mode == "UNSOFTEN_UNHIDE") or is_xray or context.scene.sketch_snaps.edit_hidden
     check_guides = mode == "ERASE"
     return KERNEL.pick_eraser_target_at(
         int(ctx_id),
@@ -474,10 +543,10 @@ def build_eraser_hover_preview(context, mx: float, my: float, ctrl: bool = False
 
 
 class SKETCH_OT_eraser(bpy.types.Operator):
-    """Borrador estilo SketchUp (E): arrastra para borrar aristas/guías, Ctrl suaviza, Shift oculta, Ctrl+Shift muestra"""
+    """Borrador estilo SketchUp (Alt+X): arrastra para borrar aristas/guías, Ctrl suaviza, Shift oculta, Ctrl+Shift muestra"""
 
     bl_idname = "sketch_mode.eraser"
-    bl_label = "Sketch Eraser"
+    bl_label = "Eraser"
     bl_options = {'REGISTER', 'UNDO'}
 
     def _sweep_segment(self, context, x0: float, y0: float, x1: float, y1: float, ctrl: bool, shift: bool):
@@ -558,7 +627,7 @@ class SKETCH_OT_eraser(bpy.types.Operator):
             return {'CANCELLED'}
         edit_obj = get_editing_context_object(context)
         if edit_obj is None:
-            self.report({'INFO'}, "Haz doble clic en un SketchGroup para usar el Borrador (E)")
+            self.report({'INFO'}, "Haz doble clic en un SketchGroup para usar el Borrador (Alt+X)")
             return {'CANCELLED'}
 
         self.edit_obj = edit_obj
@@ -673,9 +742,19 @@ class SKETCH_OT_select_action(bpy.types.Operator):
         if edit_obj is None:
             return {'CANCELLED'}
         cid = ensure_sketch_context(edit_obj)
-        is_xray = _is_viewport_xray_active(context)
+        is_xray = _is_viewport_xray_active(context) or context.scene.sketch_snaps.edit_hidden
 
-        if self.action == 'ALL':
+        if context.scene.sketch_snaps.edit_vertices:
+            if self.action == 'ALL_CONNECTED':
+                from ..vertex_selection import SKETCH_OT_vertex_selection, select
+                if SKETCH_OT_vertex_selection.poll(context):
+                    return select(self, context, 'LINKED')
+                return {'CANCELLED'}
+            if self.action not in {'ALL', 'NONE', 'INVERT'}:
+                return {'CANCELLED'}
+            SKETCH_OT_select._controls(context, edit_obj, [0.] * 16, [0., 0.],
+                                       [0., 0.], [0., 0.], 0., self.action)
+        elif self.action == 'ALL':
             KERNEL.select_all(int(cid), bool(is_xray))
             if context.view_layer is not None:
                 for o in context.view_layer.objects:

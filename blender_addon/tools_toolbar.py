@@ -3,6 +3,7 @@ import bpy
 from bpy_extras import view3d_utils
 from mathutils import Vector
 
+from . import materials as _materials_mod
 from .hierarchy import (
     KERNEL,
     can_explode_sketch_group,
@@ -64,6 +65,14 @@ class SketchSnapSettings(bpy.types.PropertyGroup):
                ('PROFILE', "Perfiles", "Resaltar las siluetas y los bordes abiertos"),
                ('XRAY', "Rayos X", "Mostrar las aristas a través de las caras")],
     )
+    edit_vertices: bpy.props.BoolProperty(
+        name="Vértices", description="Seleccionar y transformar puntos del grupo abierto, incluso a través de las caras",
+        default=False, options={'SKIP_SAVE'},
+    )
+    edit_hidden: bpy.props.BoolProperty(
+        name="Geometría oculta", description="Mostrar y editar aristas ocultas y suavizadas sin cambiar sus marcas",
+        default=False, options={'SKIP_SAVE'},
+    )
     inspect_normals: bpy.props.BoolProperty(
         name="Normales · Frente azul / dorso gris",
         description="Inspeccionar la orientación de las caras del grupo abierto",
@@ -106,12 +115,20 @@ class SketchSnapSettings(bpy.types.PropertyGroup):
         min=5,
         max=40,
     )
+    rectangle_snap_px: bpy.props.IntProperty(
+        name="Rectángulo (px)",
+        description="Radio para esquinas en el plano de dibujo. 0 desactiva los imanes y el cuadrado automático. Shift fuerza cuadrado",
+        default=6, min=0, max=20,
+    )
     arc_segments: bpy.props.IntProperty(
         name="Segs Arco",
         description="Cantidad de segmentos al trazar arcos",
         default=12,
         min=3,
         max=128,
+    )
+    polygon_sides: bpy.props.IntProperty(
+        name="Lados", description="Lados del polígono regular", default=6, min=3, max=256,
     )
     circle_segments: bpy.props.IntProperty(
         name="Segs Círculo",
@@ -170,6 +187,15 @@ class SketchSnapSettings(bpy.types.PropertyGroup):
         default=False,
         update=_on_soften_setting_updated,
     )
+    measure_display: bpy.props.EnumProperty(
+        name="Medidas",
+        items=[
+            ('LIVE', "Junto al cursor", "Medida en vivo y entrada de teclado junto al ratón"),
+            ('TYPED', "Al escribir", "Mostrar el indicador solo al introducir valores"),
+            ('CLASSIC', "Clásico", "Entrada junto al punto de ajuste o en la esquina de la vista"),
+        ],
+        default='LIVE',
+    )
     show_tool_cursor_icon: bpy.props.BoolProperty(
         name="Icono en Cursor",
         description="Mostrar un icono vectorial distintivo junto al cursor del ratón para cada herramienta BlendSketch",
@@ -180,6 +206,68 @@ class SketchSnapSettings(bpy.types.PropertyGroup):
         type=bpy.types.Material,
         name="Material Activo",
         description="Material activo para la herramienta Bote de Pintura (Paint Bucket)",
+    )
+    material_browser_tab: bpy.props.EnumProperty(
+        name="Vista Materiales",
+        items=[
+            ('MODEL', "En el modelo", "Materiales presentes en la escena (BlendSketch y nativos)"),
+            ('LIBRARY', "Biblioteca", "Presets arquitectónicos y creación rápida de materiales"),
+        ],
+        default='MODEL',
+    )
+    mat_page: bpy.props.IntProperty(name="Página", min=1, default=1, options={'SKIP_SAVE'})
+    mat_search: bpy.props.StringProperty(
+        name="Buscar material", options={'TEXTEDIT_UPDATE', 'SKIP_SAVE'},
+        update=lambda self, context: setattr(self, "mat_page", 1),
+    )
+    mat_show_all_library: bpy.props.BoolProperty(
+        update=lambda self, context: setattr(self, "mat_page", 1),
+        name="Mostrar sin usar",
+        description="Incluir materiales del archivo que aún no estén asignados a objetos de la escena",
+        default=False,
+    )
+    mat_show_pbr_details: bpy.props.BoolProperty(
+        name="Ajustes PBR",
+        description="Mostrar controles de Roughness, Metallic, Transmission y Normal/Bump para Cycles/EEVEE",
+        default=False,
+    )
+    mat_edit_lock_aspect: bpy.props.BoolProperty(
+        name="Bloquear proporción",
+        description="Mantener la proporción entre Ancho (m) y Alto (m) al escalar la textura",
+        default=True,
+    )
+    mat_edit_color: bpy.props.FloatVectorProperty(
+        name="Color / Tinte",
+        subtype='COLOR',
+        size=3,
+        min=0.0,
+        max=1.0,
+        get=lambda self: _materials_mod.get_mat_edit_color(self),
+        set=lambda self, v: _materials_mod.set_mat_edit_color(self, v),
+    )
+    mat_edit_opacity: bpy.props.FloatProperty(
+        name="Opacidad",
+        subtype='FACTOR',
+        min=0.0,
+        max=1.0,
+        get=lambda self: _materials_mod.get_mat_edit_opacity(self),
+        set=lambda self, v: _materials_mod.set_mat_edit_opacity(self, v),
+    )
+    mat_edit_width_m: bpy.props.FloatProperty(
+        name="Ancho (m)",
+        min=0.01,
+        max=100.0,
+        precision=2,
+        get=lambda self: _materials_mod.get_mat_edit_width_m(self),
+        set=lambda self, v: _materials_mod.set_mat_edit_width_m(self, v),
+    )
+    mat_edit_height_m: bpy.props.FloatProperty(
+        name="Alto (m)",
+        min=0.01,
+        max=100.0,
+        precision=2,
+        get=lambda self: _materials_mod.get_mat_edit_height_m(self),
+        set=lambda self, v: _materials_mod.set_mat_edit_height_m(self, v),
     )
     enable_section_cuts: bpy.props.BoolProperty(
         name="Cortes Activos",
@@ -215,6 +303,7 @@ def draw_shared_sketch_header(
         p_row = layout.row(align=True)
         p_row.prop(snaps, "active_paint_material", text="Material")
         p_row.operator("sketch_mode.create_paint_material", text="", icon='ADD')
+        p_row.operator("sketch_mode.create_textured_material", text="", icon='IMAGE_DATA')
         layout.separator()
 
     if show_push_pull_modes:
@@ -239,7 +328,10 @@ def draw_shared_sketch_header(
     row.prop(snaps, "snap_on_face", toggle=True)
     row.prop(snaps, "snap_perpendicular", toggle=True)
     row.prop(snaps, "snap_axis", toggle=True)
-    layout.prop(snaps, "snap_radius_px", slider=True)
+    if get_active_sketch_tool_id(context) == "sketch_mode.rectangle_tool":
+        layout.prop(snaps, "rectangle_snap_px", slider=True)
+    else:
+        layout.prop(snaps, "snap_radius_px", slider=True)
 
     if show_arc_segments:
         layout.separator()
@@ -267,6 +359,11 @@ def draw_shared_sketch_header(
 
     active_obj = context.active_object
     edit_ctx = get_editing_context_object(context)
+    if edit_ctx and snaps.edit_vertices:
+        count = len(KERNEL.get_selected_vertices(ensure_sketch_context(edit_ctx)))
+        grp_row.menu("VIEW3D_MT_sketch_vertices", text=f"Vértices seleccionados · {count}", icon='VERTEXSEL')
+    if edit_ctx and snaps.edit_hidden:
+        grp_row.label(text="Geometría oculta", icon='HIDE_OFF')
     sel_level_groups = [
         o for o in context.selected_objects
         if is_sketch_group(o) and o != edit_ctx and o.parent == edit_ctx
@@ -353,6 +450,17 @@ class SKETCH_GT_snap_probe(bpy.types.Gizmo):
             OVERLAY_STATE.extra_3d_batches = []
             OVERLAY_STATE.extra_2d_markers = []
             OVERLAY_STATE.extra_screen_markers = []
+            return -1
+
+        if tool_id == "sketch_mode.bevel_tool":
+            from .entity_info import bevel_pick
+            OVERLAY_STATE.hover_visible = False
+            OVERLAY_STATE.extra_3d_batches = []
+            picked = bevel_pick(context, mx, my)
+            if picked:
+                _, points = picked
+                OVERLAY_STATE.extra_3d_batches = [(points, (0.04, 0.68, 1., 1.), 3.5)]
+            context.area.tag_redraw()
             return -1
 
         if tool_id == "sketch_mode.eraser_tool":
@@ -442,7 +550,9 @@ class SKETCH_GT_snap_probe(bpy.types.Gizmo):
                 OVERLAY_STATE.hover_visible = False
         else:
             OVERLAY_STATE.extra_3d_batches = []
-            res = solve_viewport_snap(context, mx, my, start_pt=None, locked_axis=0)
+            from .workplane import DRAW_TOOLS
+            res = solve_viewport_snap(context, mx, my, drawing=tool_id in DRAW_TOOLS,
+                                      rectangle=tool_id == "sketch_mode.rectangle_tool")
             if res is not None and res.valid:
                 if tool_id in ("sketch_mode.rotate_tool", "sketch_mode.protractor_tool"):
                     update_overlay_from_snap(res, start_pt=None, axis_locked=False, typed_buffer="")
@@ -501,7 +611,7 @@ class SKETCH_TOOL_select(bpy.types.WorkSpaceTool):
     bl_space_type = 'VIEW_3D'
     bl_context_mode = 'OBJECT'
     bl_idname = "sketch_mode.select_tool"
-    bl_label = "Sketch Select"
+    bl_label = "Select"
     bl_description = (
         "Selecciona caras/aristas (Clic, Shift+Clic, Doble/Triple Clic, Caja Izq-Der / Der-Izq), "
         "Clic Derecho para Menú Contextual Sketch, agrupa (Ctrl+G), borra (X) y entra/sale con Doble Clic"
@@ -528,9 +638,9 @@ class SKETCH_TOOL_eraser(bpy.types.WorkSpaceTool):
     bl_space_type = 'VIEW_3D'
     bl_context_mode = 'OBJECT'
     bl_idname = "sketch_mode.eraser_tool"
-    bl_label = "Sketch Eraser"
+    bl_label = "Eraser"
     bl_description = (
-        "Borrador estilo SketchUp (atajo E): arrastra para borrar aristas y guías; "
+        "Borrador estilo SketchUp (atajo Alt+X): arrastra para borrar aristas y guías; "
         "Ctrl suaviza (Soften), Shift oculta (Hide) y Ctrl+Shift muestra/endurece"
     )
     bl_icon = "ops.gpencil.draw.eraser"
@@ -554,7 +664,7 @@ class SKETCH_TOOL_line(bpy.types.WorkSpaceTool):
     bl_space_type = 'VIEW_3D'
     bl_context_mode = 'OBJECT'
     bl_idname = "sketch_mode.line_tool"
-    bl_label = "Sketch Line"
+    bl_label = "Line"
     bl_description = "Dibuja líneas con imán CAD, ejes X/Y/Z, bloqueo planar Shift+X/Y/Z y Mano Alzada (Alt+Arrastrar)"
     bl_icon = "ops.gpencil.draw.line"
     bl_cursor = 'CROSSHAIR'
@@ -575,8 +685,8 @@ class SKETCH_TOOL_rectangle(bpy.types.WorkSpaceTool):
     bl_space_type = 'VIEW_3D'
     bl_context_mode = 'OBJECT'
     bl_idname = "sketch_mode.rectangle_tool"
-    bl_label = "Sketch Rectangle"
-    bl_description = "Dibuja rectángulos/cuadrados en planos X/Y/Z o caras 3D, y Rectángulo Rotado de 3 Puntos con Alt+Clic"
+    bl_label = "Rectangle"
+    bl_description = "Rectángulo sobre cara o plano. Ctrl libera los imanes, Shift fuerza cuadrado y Alt+Clic inicia Rectángulo Rotado"
     bl_icon = "ops.gpencil.primitive_box"
     bl_cursor = 'CROSSHAIR'
     bl_widget = "VIEW3D_GGT_sketch_snap_hover"
@@ -584,6 +694,7 @@ class SKETCH_TOOL_rectangle(bpy.types.WorkSpaceTool):
     bl_keymap = (
         *COMMON_SHORTCUT_KEYMAP,
         ("sketch_mode.draw_rectangle", {"type": 'LEFTMOUSE', "value": 'PRESS'}, None),
+        ("sketch_mode.draw_rectangle", {"type": 'LEFTMOUSE', "value": 'PRESS', "ctrl": True}, None),
         ("sketch_mode.draw_rotated_rectangle", {"type": 'LEFTMOUSE', "value": 'PRESS', "alt": True}, None),
     )
 
@@ -596,7 +707,7 @@ class SKETCH_TOOL_arc(bpy.types.WorkSpaceTool):
     bl_space_type = 'VIEW_3D'
     bl_context_mode = 'OBJECT'
     bl_idname = "sketch_mode.arc_tool"
-    bl_label = "Sketch Arc"
+    bl_label = "Arc"
     bl_description = (
         "Dibuja Arcos de 2 Puntos (Clic), Arco por Centro / Sector Pie (Alt+Clic, tecla P) "
         "y Arco exacto por 3 Puntos (Shift+Alt+Clic)"
@@ -620,7 +731,7 @@ class SKETCH_TOOL_circle(bpy.types.WorkSpaceTool):
     bl_space_type = 'VIEW_3D'
     bl_context_mode = 'OBJECT'
     bl_idname = "sketch_mode.circle_tool"
-    bl_label = "Sketch Circle / Polygon"
+    bl_label = "Circle / Polygon"
     bl_description = (
         "Dibuja Círculos (cilindros suaves al extruir) o Polígonos regulares (tecla P o 6p), "
         "con bloqueo X/Y/Z e imán automático al Centro (atajo C)"
@@ -638,13 +749,95 @@ class SKETCH_TOOL_circle(bpy.types.WorkSpaceTool):
         draw_shared_sketch_header(context, layout, show_circle_segments=True)
 
 
+class SKETCH_TOOL_freehand(bpy.types.WorkSpaceTool):
+    bl_space_type = 'VIEW_3D'
+    bl_context_mode = 'OBJECT'
+    bl_idname = "sketch_mode.freehand_tool"
+    bl_label = "Freehand"
+    bl_description = "Mano alzada · Arrastra para dibujar"
+    bl_icon = SKETCH_TOOL_line.bl_icon
+    bl_cursor = 'CROSSHAIR'
+    bl_widget = "VIEW3D_GGT_sketch_snap_hover"
+    draw_cursor = draw_sketch_workspace_tool_cursor
+    bl_keymap = (
+        ("sketch_mode.draw_freehand", {"type": 'LEFTMOUSE', "value": 'PRESS'}, None),
+    )
+    draw_settings = staticmethod(SKETCH_TOOL_line.draw_settings)
+
+
+class SKETCH_TOOL_rotated_rectangle(bpy.types.WorkSpaceTool):
+    bl_space_type = 'VIEW_3D'
+    bl_context_mode = 'OBJECT'
+    bl_idname = "sketch_mode.rotated_rectangle_tool"
+    bl_label = "Rotated Rectangle"
+    bl_description = "Rectángulo rotado · Marca tres puntos"
+    bl_icon = SKETCH_TOOL_rectangle.bl_icon
+    bl_cursor = 'CROSSHAIR'
+    bl_widget = "VIEW3D_GGT_sketch_snap_hover"
+    draw_cursor = draw_sketch_workspace_tool_cursor
+    bl_keymap = (
+        ("sketch_mode.draw_rotated_rectangle", {"type": 'LEFTMOUSE', "value": 'PRESS'}, None),
+    )
+    draw_settings = staticmethod(SKETCH_TOOL_rectangle.draw_settings)
+
+
+class SKETCH_TOOL_polygon(bpy.types.WorkSpaceTool):
+    bl_space_type = 'VIEW_3D'
+    bl_context_mode = 'OBJECT'
+    bl_idname = "sketch_mode.polygon_tool"
+    bl_label = "Polygon"
+    bl_description = "Polígono regular · Indica el centro y el radio"
+    bl_icon = SKETCH_TOOL_circle.bl_icon
+    bl_cursor = 'CROSSHAIR'
+    bl_widget = "VIEW3D_GGT_sketch_snap_hover"
+    draw_cursor = draw_sketch_workspace_tool_cursor
+    bl_keymap = (
+        ("sketch_mode.draw_circle", {"type": 'LEFTMOUSE', "value": 'PRESS'}, {"properties": [("start_polygon", True)]}),
+    )
+    def draw_settings(context, layout, tool):
+        layout.prop(context.scene.sketch_snaps, "polygon_sides")
+        draw_shared_sketch_header(context, layout)
+
+
+class SKETCH_TOOL_arc_center(bpy.types.WorkSpaceTool):
+    bl_space_type = 'VIEW_3D'
+    bl_context_mode = 'OBJECT'
+    bl_idname = "sketch_mode.arc_center_tool"
+    bl_label = "Arc Center"
+    bl_description = "Arco por centro · P alterna el sector"
+    bl_icon = SKETCH_TOOL_arc.bl_icon
+    bl_cursor = 'CROSSHAIR'
+    bl_widget = "VIEW3D_GGT_sketch_snap_hover"
+    draw_cursor = draw_sketch_workspace_tool_cursor
+    bl_keymap = (
+        ("sketch_mode.draw_arc_center", {"type": 'LEFTMOUSE', "value": 'PRESS'}, None),
+    )
+    draw_settings = staticmethod(SKETCH_TOOL_arc.draw_settings)
+
+
+class SKETCH_TOOL_arc_3pt(bpy.types.WorkSpaceTool):
+    bl_space_type = 'VIEW_3D'
+    bl_context_mode = 'OBJECT'
+    bl_idname = "sketch_mode.arc_3pt_tool"
+    bl_label = "Arc 3 Points"
+    bl_description = "Arco por tres puntos"
+    bl_icon = SKETCH_TOOL_arc.bl_icon
+    bl_cursor = 'CROSSHAIR'
+    bl_widget = "VIEW3D_GGT_sketch_snap_hover"
+    draw_cursor = draw_sketch_workspace_tool_cursor
+    bl_keymap = (
+        ("sketch_mode.draw_arc_3pt", {"type": 'LEFTMOUSE', "value": 'PRESS'}, None),
+    )
+    draw_settings = staticmethod(SKETCH_TOOL_arc.draw_settings)
+
+
 class SKETCH_TOOL_push_pull(bpy.types.WorkSpaceTool):
     bl_space_type = 'VIEW_3D'
     bl_context_mode = 'OBJECT'
     bl_idname = "sketch_mode.push_pull_tool"
-    bl_label = "Sketch Push/Pull"
+    bl_label = "Push/Pull"
     bl_description = (
-        "Push/Pull Clásico SketchUp (XOR): extruye caras planas, perfora vanos pasantes, "
+        "Push/Pull Clásico (E, Alt+E para modos): extruye caras planas, perfora vanos pasantes, "
         "repite medida con Doble Clic y crea nueva cara con Ctrl (mantén clic en el icono para ver más modos Push/Pull)"
     )
     bl_icon = "ops.mesh.extrude_manifold"
@@ -665,7 +858,7 @@ class SKETCH_TOOL_push_pull_normals(bpy.types.WorkSpaceTool):
     bl_space_type = 'VIEW_3D'
     bl_context_mode = 'OBJECT'
     bl_idname = "sketch_mode.push_pull_normals_tool"
-    bl_label = "Sketch Push/Pull Normales"
+    bl_label = "Push/Pull Normales"
     bl_description = (
         "Push/Pull por Normales / Curvas (inspirado en Extrude Along Normals): extruye varias caras o superficies curvas "
         "con Espesor Uniforme (Alt alterna Offset Even, Ctrl conserva base / crea espesor, Tab cambia modo)"
@@ -688,7 +881,7 @@ class SKETCH_TOOL_push_pull_individual(bpy.types.WorkSpaceTool):
     bl_space_type = 'VIEW_3D'
     bl_context_mode = 'OBJECT'
     bl_idname = "sketch_mode.push_pull_individual_tool"
-    bl_label = "Sketch Push/Pull Individual"
+    bl_label = "Push/Pull Individual"
     bl_description = (
         "Push/Pull Individual (inspirado en Extrude Individual Faces): extruye cada cara seleccionada "
         "de forma independiente según su propia normal creando pilares o paneles separados (Ctrl conserva base)"
@@ -711,7 +904,7 @@ class SKETCH_TOOL_push_pull_vector(bpy.types.WorkSpaceTool):
     bl_space_type = 'VIEW_3D'
     bl_context_mode = 'OBJECT'
     bl_idname = "sketch_mode.push_pull_vector_tool"
-    bl_label = "Sketch Push/Pull Vectorial"
+    bl_label = "Push/Pull Vectorial"
     bl_description = (
         "Push/Pull Vectorial / Eje Libre: extruye una o varias caras (planas o curvas) en una dirección libre "
         "con bloqueo X/Y/Z, dirección de arista (↓) o imán hacia un vértice 3D (Ctrl conserva base)"
@@ -734,10 +927,10 @@ class SKETCH_TOOL_follow_me(bpy.types.WorkSpaceTool):
     bl_space_type = 'VIEW_3D'
     bl_context_mode = 'OBJECT'
     bl_idname = "sketch_mode.follow_me_tool"
-    bl_label = "Sketch Follow Me (Sígueme)"
+    bl_label = "Follow Me (Sígueme)"
     bl_description = (
         "Barre un perfil 2D a lo largo de aristas o caras (selecciona antes el recorrido + Clic en el perfil, "
-        "o arrastra en vivo por las aristas; Alt recorre todo el borde de una cara, atajo F)"
+        "o arrastra en vivo por las aristas; Alt recorre todo el borde de una cara, atajo Alt+S)"
     )
     bl_icon = "ops.mesh.dupli_extrude_cursor"
     bl_cursor = 'CROSSHAIR'
@@ -758,8 +951,8 @@ class SKETCH_TOOL_offset(bpy.types.WorkSpaceTool):
     bl_space_type = 'VIEW_3D'
     bl_context_mode = 'OBJECT'
     bl_idname = "sketch_mode.offset_tool"
-    bl_label = "Sketch Offset"
-    bl_description = "Desfasa contornos de caras para crear espesores de muros y marcos"
+    bl_label = "Offset"
+    bl_description = "Offset (F) · Desfasa contornos de caras para crear espesores de muros y marcos"
     bl_icon = "ops.mesh.inset"
     bl_cursor = 'CROSSHAIR'
     bl_widget = "VIEW3D_GGT_sketch_snap_hover"
@@ -774,12 +967,31 @@ class SKETCH_TOOL_offset(bpy.types.WorkSpaceTool):
 
 
 
+class SKETCH_TOOL_bevel(bpy.types.WorkSpaceTool):
+    bl_space_type = 'VIEW_3D'
+    bl_context_mode = 'OBJECT'
+    bl_idname = "sketch_mode.bevel_tool"
+    bl_label = "Bevel"
+    bl_description = "Clic en una arista · Mueve horizontalmente para ajustar el ancho · Rueda para segmentos · Clic o Enter para aplicar"
+    bl_icon = "ops.mesh.bevel"
+    bl_cursor = 'CROSSHAIR'
+    bl_widget = "VIEW3D_GGT_sketch_snap_hover"
+    draw_cursor = draw_sketch_workspace_tool_cursor
+    bl_keymap = (
+        *COMMON_SHORTCUT_KEYMAP,
+        ("sketch_mode.bevel_edges", {"type": 'LEFTMOUSE', "value": 'PRESS'}, None),
+    )
+
+    def draw_settings(context, layout, tool):
+        draw_shared_sketch_header(context, layout)
+
+
 class SKETCH_TOOL_move_array(bpy.types.WorkSpaceTool):
     bl_space_type = 'VIEW_3D'
     bl_context_mode = 'OBJECT'
     bl_idname = "sketch_mode.move_array_tool"
-    bl_label = "Sketch Move / Array"
-    bl_description = "Mueve o copia Aristas, Caras y Grupos (atajo G, bloqueo X/Y/Z, Ctrl para copiar y *N o /N para matrices)"
+    bl_label = "Move / Array"
+    bl_description = "Mueve o copia Aristas, Caras y Grupos (M / G rápido, bloqueo X/Y/Z, Ctrl para copiar, Alt para vincular grupos y *N o /N para series)"
     bl_icon = "ops.transform.translate"
     bl_cursor = 'SCROLL_XY'
     bl_widget = "VIEW3D_GGT_sketch_snap_hover"
@@ -799,10 +1011,10 @@ class SKETCH_TOOL_rotate(bpy.types.WorkSpaceTool):
     bl_space_type = 'VIEW_3D'
     bl_context_mode = 'OBJECT'
     bl_idname = "sketch_mode.rotate_tool"
-    bl_label = "Sketch Rotate"
+    bl_label = "Rotate"
     bl_description = (
         "Transportador CAD 3D para rotar o crear Matrices Radiales (*N / /N) de Aristas, Caras y Grupos "
-        "(atajos Q / R, bloqueo X/Y/Z y Ctrl para copiar)"
+        "(Shift+R / R rápido, bloqueo X/Y/Z y Ctrl para copiar)"
     )
     bl_icon = "ops.transform.rotate"
     bl_cursor = 'CROSSHAIR'
@@ -823,7 +1035,7 @@ class SKETCH_TOOL_scale(bpy.types.WorkSpaceTool):
     bl_space_type = 'VIEW_3D'
     bl_context_mode = 'OBJECT'
     bl_idname = "sketch_mode.scale_tool"
-    bl_label = "Sketch Scale"
+    bl_label = "Scale"
     bl_description = (
         "Jaula de Escala 3D con 27 Grips estilo SketchUp (Shift+S): esquinas uniformes, caras axiales, "
         "Ctrl desde centro, -1 espejo exacto y medidas con unidad (2.5m, 150cm, 800mm). Usa S para escala rápida Blender"
@@ -849,9 +1061,9 @@ class SKETCH_TOOL_flip(bpy.types.WorkSpaceTool):
     bl_space_type = 'VIEW_3D'
     bl_context_mode = 'OBJECT'
     bl_idname = "sketch_mode.flip_tool"
-    bl_label = "Sketch Flip 3D"
+    bl_label = "Flip 3D"
     bl_description = (
-        "Simetría / Mirror moderno estilo SketchUp (Shift+F): muestra los 3 Planos de color Rojo (X), Verde (Y) y Azul (Z); "
+        "Simetría / Mirror moderno estilo SketchUp (Shift+M): muestra los 3 Planos de color Rojo (X), Verde (Y) y Azul (Z); "
         "Clic voltea, Arrastrar y soltar refleja con imán CAD, Ctrl activa Copia Simétrica (+), Alt alterna Ejes Locales/Globales"
     )
     bl_icon = "ops.gpencil.edit_mirror"
@@ -879,7 +1091,7 @@ class SKETCH_TOOL_tape(bpy.types.WorkSpaceTool):
     bl_space_type = 'VIEW_3D'
     bl_context_mode = 'OBJECT'
     bl_idname = "sketch_mode.tape_tool"
-    bl_label = "Sketch Tape / Guías"
+    bl_label = "Tape / Guías"
     bl_description = (
         "Cinta Métrica y Guías constructivas: arrastra desde una arista para Línea Guía paralela, "
         "o mide entre 2 puntos y escribe la medida real + Enter para Redimensionar el Grupo (Shift+T)"
@@ -902,7 +1114,7 @@ class SKETCH_TOOL_protractor(bpy.types.WorkSpaceTool):
     bl_space_type = 'VIEW_3D'
     bl_context_mode = 'OBJECT'
     bl_idname = "sketch_mode.protractor_tool"
-    bl_label = "Sketch Protractor / Ángulos"
+    bl_label = "Protractor / Ángulos"
     bl_description = (
         "Transportador constructivo estilo SketchUp (Alt+Q): 3 clics (Centro -> Brazo 0° -> Ángulo o Pendiente 30, 1:12, 25%) "
         "para crear Líneas Guía infinitas"
@@ -925,10 +1137,10 @@ class SKETCH_TOOL_axes(bpy.types.WorkSpaceTool):
     bl_space_type = 'VIEW_3D'
     bl_context_mode = 'OBJECT'
     bl_idname = "sketch_mode.axes_tool"
-    bl_label = "Sketch Axes (Ejes 3 Clics)"
+    bl_label = "Axes (Ejes 3 Clics)"
     bl_description = (
         "Orienta los Ejes Locales Rojo/Verde/Azul del Grupo con 3 clics (Origen -> Dirección Roja +X -> Dirección Verde +Y) "
-        "para modelar alas rotadas con bloqueo X/Y/Z (atajo Alt+X)"
+        "para modelar alas rotadas con bloqueo X/Y/Z (atajo Shift+Alt+X)"
     )
     bl_icon = "ops.transform.translate"
     bl_cursor = 'CROSSHAIR'
@@ -947,7 +1159,7 @@ class SKETCH_TOOL_paint(bpy.types.WorkSpaceTool):
     bl_space_type = 'VIEW_3D'
     bl_context_mode = 'OBJECT'
     bl_idname = "sketch_mode.paint_tool"
-    bl_label = "Sketch Paint Bucket"
+    bl_label = "Paint Bucket"
     bl_description = (
         "Bote de Pintura estilo SketchUp (atajo K): Clic pinta cara o superficie curva (y UVs 1m x 1m), "
         "Alt muestrea material (Cuentagotas), Ctrl pinta caras conectadas y Shift reemplaza material similar"
@@ -972,9 +1184,9 @@ class SKETCH_TOOL_dimension(bpy.types.WorkSpaceTool):
     bl_space_type = 'VIEW_3D'
     bl_context_mode = 'OBJECT'
     bl_idname = "sketch_mode.dimension_tool"
-    bl_label = "Sketch Dimensions (Cotas 3D)"
+    bl_label = "Dimensions (Cotas 3D)"
     bl_description = (
-        "Cotas Arquitectónicas 3D (Alt+D): 3 clics (Punto 1 -> Punto 2 -> Separación perpendicular o medida VCB + Enter)"
+        "Cotas Arquitectónicas 3D (Alt+Shift+D): 3 clics (Punto 1 -> Punto 2 -> Separación perpendicular o medida VCB + Enter)"
     )
     bl_icon = "ops.view3d.ruler"
     bl_cursor = 'CROSSHAIR'
@@ -993,9 +1205,9 @@ class SKETCH_TOOL_section(bpy.types.WorkSpaceTool):
     bl_space_type = 'VIEW_3D'
     bl_context_mode = 'OBJECT'
     bl_idname = "sketch_mode.section_tool"
-    bl_label = "Sketch Section Plane"
+    bl_label = "Section Plane"
     bl_description = (
-        "Planos de Corte Arquitectónicos en vivo (Alt+S): apunta a cualquier fachada/piso o usa X/Y/Z para cortar "
+        "Planos de Corte Arquitectónicos en vivo (Shift+Alt+S): apunta a cualquier fachada/piso o usa X/Y/Z para cortar "
         "de forma no destructiva y extraer plantas 2D con 'Crear Grupo desde Corte'"
     )
     bl_icon = "ops.mesh.bisect"

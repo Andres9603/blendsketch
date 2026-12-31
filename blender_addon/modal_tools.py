@@ -12,6 +12,11 @@ from .operators.input import (
     _parse_simple_or_mixed_fraction,
     has_explicit_vcb_unit,
     parse_vcb_length_meters,
+    signed_vcb_length,
+    signed_vcb_angle_rad,
+    drawing_length,
+    rectangle_lengths,
+    rectangle_character,
     vcb_length_char_from_event,
     parse_vcb_angle_or_slope_rad,
     parse_scale_or_length_vcb,
@@ -28,6 +33,8 @@ from .operators.snap import (
     clear_hover_pins,
     _update_hover_pins_from_snap,
     _collect_scene_snap_instances,
+    drawing_face,
+    solve_drawing_snap,
     solve_viewport_snap,
     pick_viewport_face,
     check_and_consume_double_click,
@@ -45,6 +52,8 @@ from .operators.selection import (
     _sel_mode_from_modifiers,
     SKETCH_OT_select,
     SKETCH_OT_delete_selected,
+    SKETCH_OT_delete_roots,
+    _deletion_tree,
     _eraser_mode_and_color,
     _pick_eraser_at_px,
     build_eraser_hover_preview,
@@ -52,13 +61,14 @@ from .operators.selection import (
     SKETCH_OT_select_action,
 )
 from .operators.extrude import (
+    _multi_push_pull_local_params,
     SKETCH_OT_push_pull,
     _MULTI_PP_CURSOR_KEYS,
     _MULTI_PP_COLORS,
     build_multi_push_pull_hover_batches,
     SKETCH_OT_multi_push_pull,
 )
-from .operators.offset import find_active_selection_offset_target, SKETCH_OT_offset_face
+from .operators.offset import _offset_plane_scale, find_active_selection_offset_target, SKETCH_OT_offset_face
 from .operators.groups import (
     _SKETCH_CLIPBOARD,
     _selected_group_members,
@@ -89,13 +99,17 @@ from .operators.drawing import (
     SKETCH_OT_draw_freehand,
 )
 from .operators.curves import (
+    arc_measure, arc_input_preview, arc_segment_command,
     SKETCH_OT_draw_arc,
     SKETCH_OT_draw_circle,
     SKETCH_OT_draw_arc_center,
     SKETCH_OT_draw_arc_3pt,
 )
 from .operators.transform import (
+    _array_char,
+    is_array_input,
     parse_array_expression,
+    parse_rotate_char,
     generate_array_instances,
     SKETCH_OT_move_array,
     SKETCH_OT_rotate_array,
@@ -110,6 +124,11 @@ from .operators.guides import (
     SKETCH_OT_protractor_guide,
 )
 from .operators.scale import (
+    measure_scale_target_spans,
+    matrix_has_shear,
+    scale_world_matrix_3x3,
+    scale_local_linear_cols,
+    tag_all_view3d_redraw,
     SKETCH_OT_scale_selection,
     resolve_scale_cage_target,
     enumerate_scale_cage_grips,

@@ -48,7 +48,7 @@ def exercise_gpu_cursors():
             yield
             if rendered:
                 break
-        assert len(rendered) == 22, rendered
+        assert len(rendered) == 28, rendered
         print("GPU icons", len(rendered), flush=True)
     finally:
         bpy.types.SpaceView3D.draw_handler_remove(handle, "WINDOW")
@@ -64,20 +64,20 @@ def run():
     yield from exercise_gpu_cursors()
     assert "Sketch_Ladrillo" not in bpy.data.materials
     for name, mods, tool in (
-        ("F", {}, "follow_me"),
-        ("F", {"shift": True}, "flip"),
+        ("S", {"alt": True}, "follow_me"),
+        ("M", {"shift": True}, "flip"),
         ("K", {}, "paint"),
-        ("F", {"shift": True}, "flip"),
-        ("S", {"alt": True}, "section"),
-        ("D", {"alt": True}, "dimension"),
-        ("P", {"alt": True}, "push_pull_normals"),
-        ("F", {"shift": True}, "flip"),
-        ("F", {}, "follow_me"),
+        ("M", {"shift": True}, "flip"),
+        ("S", {"alt": True, "shift": True}, "section"),
+        ("D", {"alt": True, "shift": True}, "dimension"),
+        ("E", {"alt": True}, "push_pull_normals"),
+        ("M", {"shift": True}, "flip"),
+        ("S", {"alt": True}, "follow_me"),
         ("SPACE", {}, "select"),
     ):
         key(name, **mods)
         yield
-        if name == "P" and mods.get("alt"):
+        if name == "E" and mods.get("alt"):
             # Select the top pie sector (Por Normales) using Blender's menu navigation.
             key("EIGHT")
             yield
@@ -243,7 +243,7 @@ def run():
     ctx.view_layer.objects.active = child
     area.tag_redraw()
     yield
-    key("F", shift=True)
+    key("M", shift=True)
     yield
     mode, groups, _, _, _, frame, lo, hi, _ = flip.resolve_flip_assembly(ctx)
     assert mode == "GROUPS" and groups == [child]
@@ -364,7 +364,7 @@ def run():
     print("CLICK + ESC + TWO UNDO OK", flush=True)
 
     # I6: operation from a picked face with no preselection, adjust native operator properties.
-    key("P",alt=True)
+    key("E",alt=True)
     yield
     key("EIGHT")
     yield
@@ -536,12 +536,12 @@ def run():
         copies = sorted(original.parent.children, key=lambda o:o.matrix_world.translation.x)
         assert len(copies) == count+1, len(copies)
         for i, item in enumerate(copies):
-            assert item.data == original.data
+            assert (item.data == original.data) == (i == 0)
             assert abs(item.matrix_world.translation.x - original.matrix_world.translation.x - i*step) < 1e-5
     key("Z", ctrl=True)
     yield
     assert len(bpy.data.objects["RedoViewport"].children) == 1
-    print("F9 LINKED CHILD ARRAY + UNDO OK", flush=True)
+    print("F9 INDEPENDENT CHILD ARRAY + UNDO OK", flush=True)
 
 
     # I6c. Create a circle with the toolbar, adjust twice, then undo and redo once.

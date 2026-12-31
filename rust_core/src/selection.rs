@@ -409,6 +409,49 @@ pub fn apply_click_selection(
     apply_click_selection_ex(graph, sel, kind, id, click_multiplicity, mode, false);
 }
 
+pub(crate) fn control_vertices<'a>(
+    graph: &'a TopologicalGraph, planes: &'a [(DVec3, DVec3)],
+) -> impl Iterator<Item = (VertexId, DVec3)> + 'a {
+    graph.vertices.iter().filter_map(move |(&id, &p)| {
+        planes.iter().all(|&(o, n)| (p - o).dot(n) >= -1e-7).then_some((id, p))
+    })
+}
+
+// The control net is drawn through faces. Resolve coincident handles by depth.
+pub(crate) fn select_controls(
+    graph: &TopologicalGraph, sel: &mut SelectionSet, mvp: DMat4, viewport: DVec2,
+    a: DVec2, b: DVec2, radius: f64, mode: &str, planes: &[(DVec3, DVec3)],
+) -> usize {
+    let mut ids = BTreeSet::new();
+    let mut nearest = None;
+    let (lo, hi) = (a.min(b), a.max(b));
+    for (id, p) in control_vertices(graph, planes) {
+        if matches!(mode, "ALL" | "INVERT" | "NONE") {
+            if mode == "ALL" || (mode == "INVERT" && !sel.vertices.contains(&id)) {
+                ids.insert(id);
+            }
+            continue;
+        }
+        let clip = mvp * p.extend(1.0);
+        if clip.w <= 1e-8 || clip.z.abs() > clip.w { continue; }
+        let px = (clip.truncate().truncate() / clip.w + DVec2::ONE) * viewport * 0.5;
+        if radius > 0.0 {
+            let d = (px - a).length_squared();
+            let hit = (d, clip.z / clip.w, id);
+            if d <= radius * radius && nearest.map_or(true, |prev| hit < prev) {
+                nearest = Some(hit);
+            }
+        } else if px.cmpge(lo).all() && px.cmple(hi).all() {
+            ids.insert(id);
+        }
+    }
+    if let Some((_, _, id)) = nearest { ids.insert(id); }
+    sel.faces.clear();
+    sel.edges.clear();
+    apply_set_modification(sel, BTreeSet::new(), BTreeSet::new(), ids, mode);
+    sel.vertices.len()
+}
+
 fn apply_set_modification(
     sel: &mut SelectionSet,
     unit_faces: BTreeSet<FaceId>,
@@ -1108,6 +1151,13 @@ pub fn delete_selected_elements(
         return (0, 0);
     }
 
+    if !sel.vertices.is_empty() {
+        for (&id, edge) in &graph.edges {
+            if sel.vertices.contains(&edge.v1) || sel.vertices.contains(&edge.v2) {
+                sel.edges.insert(id);
+            }
+        }
+    }
     let deleted_faces = sel.faces.len();
     let deleted_edges = sel.edges.len();
 
@@ -1469,16 +1519,16 @@ pub fn group_selected_elements(
 pub fn export_selection_buffers(
     graph: &TopologicalGraph,
     sel: &SelectionSet,
+    planes: &[(DVec3, DVec3)],
 ) -> (Vec<[f32; 3]>, Vec<[f32; 3]>) {
     let mut tris_out: Vec<[f32; 3]> = Vec::new();
 
     for &fid in &sel.faces {
         if let Some(face) = graph.faces.get(&fid) {
             for [va, vb, vc] in triangulate_face(face, &graph.vertices) {
-                for vid in [va, vb, vc] {
-                    let p = graph.vertices[&vid];
-                    tris_out.push([p.x as f32, p.y as f32, p.z as f32]);
-                }
+                crate::mesher::append_selection_triangle(
+                    &mut tris_out, [va, vb, vc].map(|vid| graph.vertices[&vid]), planes,
+                );
             }
         }
     }
@@ -1488,8 +1538,9 @@ pub fn export_selection_buffers(
         if let Some(e) = graph.edges.get(&eid) {
             let p1 = graph.vertices[&e.v1];
             let p2 = graph.vertices[&e.v2];
-            lines_out.push([p1.x as f32, p1.y as f32, p1.z as f32]);
-            lines_out.push([p2.x as f32, p2.y as f32, p2.z as f32]);
+            if let Some((a, b)) = crate::mesher::clip_segment_by_planes(p1, p2, planes) {
+                lines_out.extend([a.as_vec3().to_array(), b.as_vec3().to_array()]);
+            }
         }
     }
 
@@ -1648,5 +1699,27 @@ mod tests {
         assert_eq!(explode_selected_curves(&mut g, &sel), 6);
         apply_click_selection_ex(&g, &mut sel, "EDGE", arc_half_eid, 1, "REPLACE", false);
         assert_eq!(sel.edges.len(), 1);
+    }
+}
+
+
+#[cfg(test)]
+mod control_tests {
+    use super::*;
+
+    #[test]
+    fn screen_pick_and_section_filter_match_control_display() {
+        let mut g = TopologicalGraph::new();
+        g.add_sticky_segment_full(-DVec3::Z, DVec3::Z, true, false, false);
+        let mut sel = SelectionSet::default();
+        let pick = |s: &mut SelectionSet, planes: &[(DVec3, DVec3)], radius| {
+            select_controls(&g, s, DMat4::IDENTITY, DVec2::splat(100.), DVec2::splat(50.),
+                            DVec2::splat(51.), radius, "REPLACE", planes)
+        };
+        assert_eq!(pick(&mut sel, &[], 9.), 1);
+        assert_eq!(g.vertices[sel.vertices.first().unwrap()], -DVec3::Z);
+        assert_eq!(pick(&mut sel, &[], 0.), 2);
+        assert_eq!(pick(&mut sel, &[(DVec3::ZERO, DVec3::Z)], 9.), 1);
+        assert_eq!(g.vertices[sel.vertices.first().unwrap()], DVec3::Z);
     }
 }

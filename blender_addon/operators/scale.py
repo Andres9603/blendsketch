@@ -4,13 +4,14 @@ import bpy
 from bpy_extras import view3d_utils
 from mathutils import Matrix, Vector
 
-from ..transform_history import capture_transform, replay_transform
+from ..transform_history import bake_group_scale, capture_transform, replay_transform, flatten_group
 from ..hierarchy import (
     KERNEL,
     compute_hierarchy_local_bounds,
     ensure_sketch_context,
     get_editing_context_object,
     get_effective_world_matrix,
+    get_working_axes_world,
     is_sketch_group,
     is_sketch_section_plane,
     is_sketch_group_locked,
@@ -25,7 +26,13 @@ from ..viewport_overlay import (
     build_dashed_3d_segments,
     set_overlay_cursor,
 )
-from .input import DIGIT_KEY_MAP, NAVIGATION_EVENTS, SCALE_UNIT_KEY_MAP, parse_scale_or_length_vcb
+from .input import (
+    DIGIT_KEY_MAP,
+    NAVIGATION_EVENTS,
+    SCALE_UNIT_KEY_MAP,
+    has_explicit_vcb_unit,
+    parse_scale_or_length_vcb,
+)
 from .snap import (
     _find_editable_sketch_targets,
     _mat4_to_cols_array,
@@ -37,6 +44,155 @@ from .snap import (
 )
 
 
+def measure_scale_target_spans(
+    target_obj,
+    ctx_id: int,
+    element_mode: bool,
+    orig_matrix: Matrix,
+    dirs_world,
+) -> list[float]:
+    """Mide la extensión real (`max - min`) de los vértices afectados a lo largo de `dirs_world`."""
+    dirs = [Vector(d) for d in dirs_world]
+    if not dirs:
+        return []
+    unit_dirs = [d.normalized() if d.length > 1e-9 else Vector((0.0, 0.0, 0.0)) for d in dirs]
+    unit_valid = [u.length > 0.5 for u in unit_dirs]
+    dir_lists = [[float(u.x), float(u.y), float(u.z)] for u in unit_dirs]
+
+    if element_mode:
+        res = KERNEL.measure_world_spans(int(ctx_id), _mat4_to_cols_array(orig_matrix), dir_lists, True)
+        if res is None:
+            return [0.0] * len(dirs)
+        return [max(0.0, hi - lo) if unit_valid[i] else 0.0 for i, (lo, hi) in enumerate(res)]
+
+    lo_acc = [float('inf')] * len(dirs)
+    hi_acc = [float('-inf')] * len(dirs)
+    found = False
+    native_box_types = {'MESH', 'CURVE', 'SURFACE', 'FONT', 'META', 'VOLUME', 'POINTCLOUD', 'CURVES'}
+    stack = [(target_obj, orig_matrix)]
+
+    while stack:
+        node, node_mat = stack.pop()
+        for ch in node.children:
+            if not is_sketch_section_plane(ch):
+                stack.append((ch, node_mat @ ch.matrix_parent_inverse @ ch.matrix_basis))
+        if is_sketch_object(node):
+            node_cid = int(ctx_id) if node == target_obj else ensure_sketch_context(node)
+            res = KERNEL.measure_world_spans(node_cid, _mat4_to_cols_array(node_mat), dir_lists, False)
+            if res is None:
+                continue
+            for i, (lo, hi) in enumerate(res):
+                if unit_valid[i]:
+                    lo_acc[i] = min(lo_acc[i], lo)
+                    hi_acc[i] = max(hi_acc[i], hi)
+            found = True
+        elif node.type == 'MESH' and node.data is not None and 0 < len(node.data.vertices) <= 50000:
+            import numpy as np
+            n_verts = len(node.data.vertices)
+            coords = np.empty(n_verts * 3, dtype=np.float32)
+            node.data.vertices.foreach_get("co", coords)
+            pts = coords.astype(np.float64).reshape(-1, 3)
+            rot = np.array([[node_mat[r][c] for c in range(3)] for r in range(3)], dtype=np.float64)
+            trans = np.array([node_mat[0][3], node_mat[1][3], node_mat[2][3]], dtype=np.float64)
+            pts_w = pts @ rot.T + trans
+            u_mat = np.array(dir_lists, dtype=np.float64)
+            dots = pts_w @ u_mat.T
+            mins = dots.min(axis=0)
+            maxs = dots.max(axis=0)
+            for i in range(len(dirs)):
+                if unit_valid[i]:
+                    lo_acc[i] = min(lo_acc[i], float(mins[i]))
+                    hi_acc[i] = max(hi_acc[i], float(maxs[i]))
+            found = True
+        elif node.type in native_box_types:
+            corners = tuple(node.bound_box)
+            if not corners or all(tuple(p) == (-1.0, -1.0, -1.0) for p in corners):
+                continue
+            for c in corners:
+                pw = node_mat @ Vector(c)
+                for i, u in enumerate(unit_dirs):
+                    if unit_valid[i]:
+                        v = pw.dot(u)
+                        lo_acc[i] = min(lo_acc[i], v)
+                        hi_acc[i] = max(hi_acc[i], v)
+            found = True
+
+    if not found:
+        return [0.0] * len(dirs)
+    return [max(0.0, hi_acc[i] - lo_acc[i]) if unit_valid[i] else 0.0 for i in range(len(dirs))]
+
+
+def scale_world_matrix_3x3(
+    s_xyz: list[float],
+    custom_dir_world: Vector | None = None,
+    frame_world: tuple[Vector, Vector, Vector] | None = None,
+) -> Matrix:
+    """Construye la parte lineal 3x3 del escalado en espacio mundo."""
+    if custom_dir_world is not None:
+        u = custom_dir_world.normalized()
+        k = float(s_xyz[0]) - 1.0
+        return Matrix((
+            (1.0 + k * u.x * u.x, k * u.x * u.y, k * u.x * u.z),
+            (k * u.y * u.x, 1.0 + k * u.y * u.y, k * u.y * u.z),
+            (k * u.z * u.x, k * u.z * u.y, 1.0 + k * u.z * u.z),
+        ))
+    if frame_world is not None:
+        xw, yw, zw = frame_world
+        r = Matrix((
+            (xw.x, yw.x, zw.x),
+            (xw.y, yw.y, zw.y),
+            (xw.z, yw.z, zw.z),
+        ))
+        return r @ Matrix.Diagonal((s_xyz[0], s_xyz[1], s_xyz[2])) @ r.transposed()
+    return Matrix.Diagonal((s_xyz[0], s_xyz[1], s_xyz[2]))
+
+
+def matrix_has_shear(mat: Matrix, tol: float = 1e-4) -> bool:
+    """Detecta si las columnas 3x3 de `mat` no son ortogonales (cizalla no representable en `matrix_basis`)."""
+    m3 = mat.to_3x3()
+    cols = [m3.col[i] for i in range(3)]
+    lens = [c.length for c in cols]
+    for i, j in ((0, 1), (1, 2), (0, 2)):
+        if lens[i] > 1e-7 and lens[j] > 1e-7:
+            if abs(cols[i].dot(cols[j]) / (lens[i] * lens[j])) > tol:
+                return True
+    return False
+
+
+def scale_local_linear_cols(
+    orig_matrix: Matrix,
+    s_xyz: list[float],
+    custom_dir_world: Vector | None = None,
+    frame_world: tuple[Vector, Vector, Vector] | None = None,
+    force_world: bool = False,
+) -> list[float] | None:
+    """Calcula `A^-1 M_w A` en orden column-major para escalado exacto bajo cizalla o ejes personalizados."""
+    if not force_world and custom_dir_world is None and frame_world is None:
+        return None
+    if (
+        custom_dir_world is None
+        and abs(s_xyz[0] - s_xyz[1]) < 1e-9
+        and abs(s_xyz[1] - s_xyz[2]) < 1e-9
+        and s_xyz[0] != 0.0
+    ):
+        return None
+    a = orig_matrix.to_3x3()
+    m_w = scale_world_matrix_3x3(s_xyz, custom_dir_world, frame_world)
+    l_loc = a.inverted_safe() @ m_w @ a
+    return [float(l_loc[r][c]) for c in range(3) for r in range(3)]
+
+
+def tag_all_view3d_redraw(context):
+    """Solicita redibujado en todas las vistas 3D de la pantalla actual."""
+    screen = getattr(context, "screen", None)
+    if screen is not None:
+        for area in screen.areas:
+            if area.type == 'VIEW_3D':
+                area.tag_redraw()
+    elif getattr(context, "area", None) is not None:
+        context.area.tag_redraw()
+
+
 # =============================================================================
 # 11. SKETCH SCALE (`S` inmediato estilo Blender + Herramienta `Sketch Scale`)
 # =============================================================================
@@ -44,7 +200,7 @@ class SKETCH_OT_scale_selection(bpy.types.Operator):
     """Escala Aristas, Caras o Subgrupos seleccionados (uniforme, eje X/Y/Z, plano Shift+X/Y/Z o diagonal ↓)"""
 
     bl_idname = "sketch_mode.scale_selection"
-    bl_label = "Sketch Scale (Escalar)"
+    bl_label = "Scale (Escalar)"
     bl_options = {'REGISTER', 'UNDO'}
 
 
@@ -59,7 +215,7 @@ class SKETCH_OT_scale_selection(bpy.types.Operator):
     factor: bpy.props.FloatProperty(name="Factor", default=1., precision=4, options={'SKIP_SAVE'})
 
     def execute(self, context):
-        if not math.isfinite(self.factor) or abs(self.factor) < 1e-4:
+        if not math.isfinite(self.factor) or 0.0 < abs(self.factor) < 1e-4:
             return {'CANCELLED'}
         return replay_transform(self, context)
 
@@ -73,6 +229,16 @@ class SKETCH_OT_scale_selection(bpy.types.Operator):
     def _replay(self, context, params):
         self.pivot_world = Vector(self.pivot)
         self.custom_dir_world = Vector(self.direction) if self.axis_mode == "CUSTOM" else None
+        raw_frame = params.get("scale_frame")
+        if raw_frame is not None:
+            if len(raw_frame) != 3:
+                raise ValueError("Marco de ejes de escala no válido")
+            vecs = [Vector(v) for v in raw_frame]
+            if any(not all(map(math.isfinite, v)) or v.length < 1e-7 for v in vecs):
+                raise ValueError("Marco de ejes de escala no válido")
+            self.scale_frame_world = tuple(v.normalized() for v in vecs)
+        else:
+            self.scale_frame_world = None
         if (not all(map(math.isfinite, (*self.pivot, *self.direction)))
                 or (self.custom_dir_world is not None and self.custom_dir_world.length < 1e-7)):
             raise ValueError("Dirección o pivote de escala no válido")
@@ -90,13 +256,19 @@ class SKETCH_OT_scale_selection(bpy.types.Operator):
             else:
                 KERNEL.restore_selection_snapshot(self.ctx_id, self.orig_sel_faces, self.orig_sel_edges, getattr(self, "orig_sel_verts", []))
         elif getattr(self, "target_obj", None) is not None and self.target_obj.name in bpy.data.objects:
+            if getattr(self, "group_mesh_modified", False):
+                KERNEL.restore_context(self.ctx_id, self.orig_blob, self.orig_rev)
+                sync_rust_to_blender_mesh(self.target_obj, self.ctx_id)
+                self.group_mesh_modified = False
             set_object_world_matrix(self.target_obj, self.orig_matrix.copy())
             if context.view_layer is not None:
                 context.view_layer.update()
 
     def _build_scale_vectors(self, factor: float) -> tuple[list[float], list[float] | None]:
         s = float(factor)
-        if abs(s) < 1e-4:
+        if s == 0.0 and self.axis_mode == "UNIFORME":
+            return [1., 1., 0.], None
+        if 0.0 < abs(s) < 1e-4:
             s = 1e-4 if s >= 0.0 else -1e-4
         if self.axis_mode == "CUSTOM" and self.custom_dir_world is not None:
             inv_rot = self.orig_matrix.inverted_safe().to_3x3()
@@ -116,24 +288,62 @@ class SKETCH_OT_scale_selection(bpy.types.Operator):
             return [s, s, 1.0], None
         return [s, s, s], None
 
+    def _closed_group_scale_mode(self, factor: float) -> tuple[str, Matrix | None]:
+        if factor == 0.0:
+            return 'FLATTEN', None
+        s_xyz, c_loc = self._build_scale_vectors(factor)
+        custom_dir = self.custom_dir_world if (c_loc is not None and self.custom_dir_world is not None) else None
+        frame = getattr(self, "scale_frame_world", None)
+        m3 = scale_world_matrix_3x3(s_xyz, custom_dir, frame).to_4x4()
+        new_mat = Matrix.Translation(self.pivot_world) @ m3 @ Matrix.Translation(-self.pivot_world) @ self.orig_matrix
+        if self.target_obj.parent is not None:
+            parent_frame = get_effective_world_matrix(self.target_obj.parent) @ self.target_obj.matrix_parent_inverse
+            local_desired = parent_frame.inverted_safe() @ new_mat
+        else:
+            local_desired = new_mat
+        if not matrix_has_shear(local_desired):
+            return 'MATRIX', new_mat
+        can_bake = (
+            self.target_obj.data is not None
+            and self.target_obj.data.users <= 1
+            and not any(not is_sketch_section_plane(ch) for ch in self.target_obj.children)
+        )
+        return ('BAKE', None) if can_bake else ('BLOCKED', None)
+
     def _apply_group_matrix_scale(self, context, factor: float):
         s_xyz, c_loc = self._build_scale_vectors(factor)
         piv = self.pivot_world
-        if c_loc is not None and self.custom_dir_world is not None:
-            u = self.custom_dir_world.normalized()
-            # Matriz `I + (s - 1) u u^T` en espacio mundo alrededor de `piv`
-            k = float(factor) - 1.0
-            m3 = Matrix((
-                (1.0 + k * u.x * u.x, k * u.x * u.y, k * u.x * u.z),
-                (k * u.y * u.x, 1.0 + k * u.y * u.y, k * u.y * u.z),
-                (k * u.z * u.x, k * u.z * u.y, 1.0 + k * u.z * u.z),
-            )).to_4x4()
-        else:
-            m3 = Matrix.Diagonal((s_xyz[0], s_xyz[1], s_xyz[2], 1.0))
+        custom_dir = self.custom_dir_world if (c_loc is not None and self.custom_dir_world is not None) else None
+        m3 = scale_world_matrix_3x3(s_xyz, custom_dir, getattr(self, "scale_frame_world", None)).to_4x4()
         new_mat = Matrix.Translation(piv) @ m3 @ Matrix.Translation(-piv) @ self.orig_matrix
         set_object_world_matrix(self.target_obj, new_mat)
         if context.view_layer is not None:
             context.view_layer.update()
+
+    def _resolve_reference_span(self) -> tuple[float, str, str]:
+        frame = getattr(self, "scale_frame_world", None)
+        frame_tag = "ejes" if frame is not None else ("local" if self.element_mode else "mundo")
+        if self.axis_mode == "CUSTOM" and self.custom_dir_world is not None:
+            u = self.custom_dir_world.normalized()
+            key = (float(u.x), float(u.y), float(u.z))
+            cache = getattr(self, "_custom_span_cache", None)
+            if cache is not None and cache[0] == key:
+                span = cache[1]
+            else:
+                span = measure_scale_target_spans(
+                    self.target_obj, self.ctx_id, self.element_mode, self.orig_matrix, [u]
+                )[0]
+                self._custom_span_cache = (key, span)
+            return span, "Medida eje", "dirección"
+        if self.axis_mode in ("X", "Y", "Z"):
+            idx = "XYZ".index(self.axis_mode)
+            return self.span_lengths[idx], f"Medida {self.axis_mode}", f"{self.axis_mode} {frame_tag}"
+        axes = "XYZ" if self.axis_mode == "UNIFORME" else self.axis_mode
+        best = max(axes, key=lambda a: self.span_lengths["XYZ".index(a)])
+        span = self.span_lengths["XYZ".index(best)]
+        if self.axis_mode == "UNIFORME":
+            return span, f"Mayor ({best})", f"mayor -> {best} {frame_tag}"
+        return span, f"Mayor {self.axis_mode} ({best})", f"mayor {self.axis_mode} -> {best} {frame_tag}"
 
     def _refresh_scale(self, context, mx: float, my: float):
         set_overlay_cursor(context, mx, my, tool_key="SCALE", badge="")
@@ -141,9 +351,47 @@ class SKETCH_OT_scale_selection(bpy.types.Operator):
         dist_px = (cur_px - self.pivot_px).length
         factor = dist_px / max(self.init_dist_px, 12.0)
         factor = max(0.02, min(100.0, factor))
+        self.ref_span_world, dim_pill, dim_hdr = self._resolve_reference_span()
+        explicit_unit = has_explicit_vcb_unit(self.typed_buffer)
+        typed = parse_scale_or_length_vcb(self.typed_buffer, getattr(self, "ref_span_world", 1.0))
+        OVERLAY_STATE.measure_error = ""
+        if self.typed_buffer and typed is None:
+            OVERLAY_STATE.measure_error = (
+                "Sin extensión en este eje"
+                if explicit_unit and self.ref_span_world <= 1e-6
+                else "Revisa la escala"
+            )
+            OVERLAY_STATE.typed_prompt = dim_pill if explicit_unit else "Factor Escala"
+            OVERLAY_STATE.typed_buffer = self.typed_buffer
+            OVERLAY_STATE.extra_3d_batches = []
+            OVERLAY_STATE.current_pt = None
+            if not self.element_mode:
+                set_object_world_matrix(self.target_obj, self.orig_matrix)
+            if context.area is not None:
+                context.area.header_text_set(
+                    f"Escalar [{self.axis_mode}] | Ref {dim_hdr}: {self.ref_span_world:.3f} m | "
+                    f"{OVERLAY_STATE.measure_error}: {self.typed_buffer}_"
+                )
+            tag_all_view3d_redraw(context)
+            return
+        if typed is not None and math.isfinite(typed) and (typed == 0. or 1e-4 <= abs(typed) <= 1e8):
+            factor = typed
         self.current_factor = factor
+        if explicit_unit:
+            OVERLAY_STATE.measurement = (dim_pill, f"{abs(factor) * self.ref_span_world:.4f} m")
+            OVERLAY_STATE.typed_prompt = dim_pill
+        else:
+            live_txt = (
+                f"{factor:.4f}× · {dim_pill} {abs(factor) * self.ref_span_world:.3f} m"
+                if self.ref_span_world > 1e-6
+                else f"{factor:.4f}×"
+            )
+            OVERLAY_STATE.measurement = ("Escala", live_txt)
+            OVERLAY_STATE.typed_prompt = "Factor Escala"
 
         s_xyz, c_loc = self._build_scale_vectors(factor)
+        custom_dir = self.custom_dir_world if (c_loc is not None and self.custom_dir_world is not None) else None
+        frame = getattr(self, "scale_frame_world", None)
         batches = [
             (
                 build_dashed_3d_segments(
@@ -155,9 +403,15 @@ class SKETCH_OT_scale_selection(bpy.types.Operator):
             )
         ]
 
-        if self.axis_mode in ("X", "Y", "Z"):
-            ax_code = {"X": 1, "Y": 2, "Z": 3}[self.axis_mode]
-            ax_v = Vector((1.0 if ax_code == 1 else 0.0, 1.0 if ax_code == 2 else 0.0, 1.0 if ax_code == 3 else 0.0))
+        shown_axis = "Z" if factor == 0. and self.axis_mode == "UNIFORME" else self.axis_mode
+        if shown_axis in ("X", "Y", "Z"):
+            ax_code = {"X": 1, "Y": 2, "Z": 3}[shown_axis]
+            if frame is not None:
+                ax_v = frame[ax_code - 1]
+            else:
+                ax_v = Vector((1.0 if ax_code == 1 else 0.0, 1.0 if ax_code == 2 else 0.0, 1.0 if ax_code == 3 else 0.0))
+                if self.element_mode or factor == 0.:
+                    ax_v = (self.orig_matrix.to_3x3() @ ax_v).normalized()
             batches.append(([self.pivot_world - ax_v * 8.0, self.pivot_world + ax_v * 8.0], AXIS_COLORS[ax_code], 2.0))
         elif self.axis_mode == "CUSTOM" and self.custom_dir_world is not None:
             u = self.custom_dir_world.normalized()
@@ -165,41 +419,81 @@ class SKETCH_OT_scale_selection(bpy.types.Operator):
 
         if self.element_mode:
             piv_loc = self.orig_matrix.inverted_safe() @ self.pivot_world
+            linear_cols = scale_local_linear_cols(self.orig_matrix, s_xyz, custom_dir, frame, force_world=False)
             pts_loc = KERNEL.preview_scale_selection(
                 self.ctx_id,
                 [float(piv_loc.x), float(piv_loc.y), float(piv_loc.z)],
                 s_xyz,
                 c_loc,
+                whole=False,
+                linear_local=linear_cols,
             )
             if len(pts_loc) >= 2:
                 pts_w = [self.orig_matrix @ Vector(p) for p in pts_loc]
                 batches.append((pts_w, (0.18, 0.92, 0.98, 0.98), 2.8))
         else:
-            self._apply_group_matrix_scale(context, factor)
+            mode, new_mat = self._closed_group_scale_mode(factor)
+            if mode == 'BLOCKED':
+                set_object_world_matrix(self.target_obj, self.orig_matrix)
+                OVERLAY_STATE.measure_error = "Usa escala uniforme, entra o Haz único"
+                OVERLAY_STATE.typed_buffer = self.typed_buffer
+                OVERLAY_STATE.extra_3d_batches = []
+                OVERLAY_STATE.current_pt = None
+                if context.area is not None:
+                    context.area.header_text_set(
+                        f"Escalar [{shown_axis}] | Ref {dim_hdr}: {self.ref_span_world:.3f} m | "
+                        f"{OVERLAY_STATE.measure_error}"
+                    )
+                tag_all_view3d_redraw(context)
+                return
+            if mode in ('FLATTEN', 'BAKE'):
+                set_object_world_matrix(self.target_obj, self.orig_matrix)
+                piv_loc = self.orig_matrix.inverted_safe() @ self.pivot_world
+                linear_cols = scale_local_linear_cols(
+                    self.orig_matrix, s_xyz, custom_dir, frame, force_world=(mode == 'BAKE')
+                )
+                pts_loc = KERNEL.preview_scale_selection(
+                    self.ctx_id,
+                    [float(piv_loc.x), float(piv_loc.y), float(piv_loc.z)],
+                    s_xyz,
+                    c_loc,
+                    whole=True,
+                    linear_local=linear_cols,
+                )
+                if len(pts_loc) >= 2:
+                    pts_w = [self.orig_matrix @ Vector(p) for p in pts_loc]
+                    batches.append((pts_w, (0.18, 0.92, 0.98, 0.98), 2.8))
+            else:
+                set_object_world_matrix(self.target_obj, new_mat)
+                if context.view_layer is not None:
+                    context.view_layer.update()
 
         OVERLAY_STATE.hover_visible = False
         OVERLAY_STATE.start_pt = None
         OVERLAY_STATE.current_pt = self.pivot_world.copy()
-        OVERLAY_STATE.typed_prompt = "Factor Escala"
         OVERLAY_STATE.typed_buffer = self.typed_buffer
         OVERLAY_STATE.extra_3d_batches = batches
 
         if context.area is not None:
             f_txt = f"{self.typed_buffer}_" if self.typed_buffer else f"{factor:.4f}x"
             context.area.header_text_set(
-                f"Escalar [{self.axis_mode}] | Factor: {f_txt} | "
-                f"[X/Y/Z]: Eje | [Shift+X/Y/Z]: Plano | [↓]: Dirección Arista | [Ej: 2 o 0.5 + Enter]"
+                f"Escalar [{shown_axis}] | Ref {dim_hdr}: {self.ref_span_world:.3f} m | {f_txt} | "
+                f"[X/Y/Z]: Eje | [Shift+X/Y/Z]: Plano | [↓]: Dirección | [0+Enter]: Aplanar"
             )
+        tag_all_view3d_redraw(context)
 
     def _commit_scale(self, context, factor: float) -> bool:
-        if not math.isfinite(factor) or abs(factor) < 1e-4:
+        if not math.isfinite(factor) or 0.0 < abs(factor) < 1e-4:
             return False
         self.factor = factor
         self.pivot = self.pivot_world
         if self.custom_dir_world is not None:
             self.direction = self.custom_dir_world
+        s_xyz, c_loc = self._build_scale_vectors(factor)
+        custom_dir = self.custom_dir_world if (c_loc is not None and self.custom_dir_world is not None) else None
+        frame = getattr(self, "scale_frame_world", None)
         if self.element_mode:
-            s_xyz, c_loc = self._build_scale_vectors(factor)
+            linear_cols = scale_local_linear_cols(self.orig_matrix, s_xyz, custom_dir, frame, force_world=False)
             piv_loc = self.orig_matrix.inverted_safe() @ self.pivot_world
             try:
                 KERNEL.apply_scale_selection(
@@ -207,6 +501,7 @@ class SKETCH_OT_scale_selection(bpy.types.Operator):
                     [float(piv_loc.x), float(piv_loc.y), float(piv_loc.z)],
                     s_xyz,
                     c_loc,
+                    linear_local=linear_cols,
                 )
             except ValueError as err:
                 self.report({'WARNING'}, str(err))
@@ -215,7 +510,25 @@ class SKETCH_OT_scale_selection(bpy.types.Operator):
             self.element_modified = True
             return True
 
-        self._apply_group_matrix_scale(context, factor)
+        mode, new_mat = self._closed_group_scale_mode(factor)
+        if mode == 'FLATTEN':
+            pivot = self.orig_matrix.inverted_safe() @ self.pivot_world
+            linear_cols = scale_local_linear_cols(self.orig_matrix, s_xyz, custom_dir, frame, force_world=False)
+            return flatten_group(self, context, pivot, s_xyz, c_loc, linear=linear_cols)
+        if mode == 'BAKE':
+            pivot = self.orig_matrix.inverted_safe() @ self.pivot_world
+            linear_cols = scale_local_linear_cols(self.orig_matrix, s_xyz, custom_dir, frame, force_world=True)
+            return bake_group_scale(self, context, pivot, s_xyz, c_loc, linear=linear_cols)
+        if mode == 'BLOCKED':
+            set_object_world_matrix(self.target_obj, self.orig_matrix)
+            self.report(
+                {'WARNING'},
+                "Un grupo girado con hijos o instancias no admite escala no uniforme en eje oblicuo. Usa escala uniforme, entra al grupo o usa Hacer único.",
+            )
+            return False
+        set_object_world_matrix(self.target_obj, new_mat)
+        if context.view_layer is not None:
+            context.view_layer.update()
         return True
 
     def invoke(self, context, event):
@@ -227,6 +540,7 @@ class SKETCH_OT_scale_selection(bpy.types.Operator):
         self.element_mode = False
         self.auto_selected_temp = False
         self.element_modified = False
+        self.group_mesh_modified = False
         self.ctx_id = 0
         target = None
 
@@ -235,12 +549,15 @@ class SKETCH_OT_scale_selection(bpy.types.Operator):
         for cand in editable_cands:
             cid = ensure_sketch_context(cand)
             f_cnt, e_cnt = KERNEL.selection_counts(cid)
-            if f_cnt > 0 or e_cnt > 0:
+            if f_cnt > 0 or e_cnt > 0 or KERNEL.get_selected_vertices(cid):
                 self.element_mode = True
                 target = cand
                 self.ctx_id = int(cid)
                 break
 
+        if target is None and edit_obj and context.scene.sketch_snaps.edit_vertices:
+            self.report({'INFO'}, "Selecciona los vértices que quieres escalar")
+            return {'CANCELLED'}
         if target is None and is_sketch_group(act) and act != edit_obj and act.parent == edit_obj and act.select_get():
             target = act
             self.element_mode = False
@@ -260,7 +577,7 @@ class SKETCH_OT_scale_selection(bpy.types.Operator):
             for cand in editable_cands:
                 cid = ensure_sketch_context(cand)
                 mat_cols = _mat4_to_cols_array(get_effective_world_matrix(cand))
-                k, eid = KERNEL.pick_element_at(int(cid), orig_arr, dir_arr, vp_cols, mat_cols, vp_size, [mx, my], 12.0)
+                k, eid = KERNEL.pick_element_at(int(cid), orig_arr, dir_arr, vp_cols, mat_cols, vp_size, [mx, my], 12.0, context.scene.sketch_snaps.edit_hidden)
                 if k in ("EDGE", "FACE"):
                     pf = KERNEL.pick_face(int(cid), orig_arr, dir_arr, mat_cols)
                     t_c = (
@@ -277,7 +594,7 @@ class SKETCH_OT_scale_selection(bpy.types.Operator):
             elif elem_hit is not None:
                 cand_obj, cid, k, eid = elem_hit
                 KERNEL.clear_all_selections()
-                KERNEL.select_at_click(cid, k, eid, 1, False)
+                KERNEL.select_at_click(cid, k, eid, 1, False, None, context.scene.sketch_snaps.edit_hidden)
                 self.element_mode = True
                 self.auto_selected_temp = True
                 target = cand_obj
@@ -291,7 +608,26 @@ class SKETCH_OT_scale_selection(bpy.types.Operator):
             self.report({'WARNING'}, "El grupo está bloqueado")
             return {'CANCELLED'}
         self.target_obj = target
-        self.operation_source = capture_transform(target, self.element_mode, self.auto_selected_temp, operator=self)
+        if self.element_mode:
+            if bool(target.get("sketch_axes_custom", False)):
+                _ow, xw, yw, zw, _ = get_working_axes_world(context, target)
+                self.scale_frame_world = (xw, yw, zw)
+            else:
+                self.scale_frame_world = None
+        else:
+            axis_owner = edit_obj if edit_obj is not None else context.scene
+            if axis_owner is not None and bool(axis_owner.get("sketch_axes_custom", False)):
+                _ow, xw, yw, zw, _ = get_working_axes_world(context, edit_obj)
+                self.scale_frame_world = (xw, yw, zw)
+            else:
+                self.scale_frame_world = None
+        self.operation_source = capture_transform(
+            target,
+            self.element_mode,
+            self.auto_selected_temp,
+            operator=self,
+            scale_frame=([list(v) for v in self.scale_frame_world] if self.scale_frame_world is not None else None),
+        )
         self.orig_matrix = get_effective_world_matrix(target)
 
         if self.element_mode:
@@ -304,6 +640,25 @@ class SKETCH_OT_scale_selection(bpy.types.Operator):
             else:
                 self.pivot_world = self.orig_matrix.translation.copy()
 
+        bounds = KERNEL.selection_bounds(self.ctx_id) if self.element_mode else b_loc
+        span = Vector(bounds[1]) - Vector(bounds[0]) if bounds else Vector((0., 0., 0.))
+        basis = self.orig_matrix.to_3x3()
+        self.span_vectors = [basis.col[i] * span[i] for i in range(3)]
+        if self.scale_frame_world is not None:
+            self.span_lengths = measure_scale_target_spans(
+                target, self.ctx_id, self.element_mode, self.orig_matrix, self.scale_frame_world
+            )
+        elif self.element_mode:
+            self.span_lengths = [v.length for v in self.span_vectors]
+        else:
+            self.span_lengths = measure_scale_target_spans(
+                target,
+                self.ctx_id,
+                False,
+                self.orig_matrix,
+                (Vector((1.0, 0.0, 0.0)), Vector((0.0, 1.0, 0.0)), Vector((0.0, 0.0, 1.0))),
+            )
+        self._custom_span_cache = None
         p2d = view3d_utils.location_3d_to_region_2d(context.region, context.region_data, self.pivot_world)
         self.pivot_px = Vector((p2d.x, p2d.y)) if p2d is not None else Vector((mx - 80.0, my))
         self.init_dist_px = max((Vector((mx, my)) - self.pivot_px).length, 25.0)
@@ -315,12 +670,15 @@ class SKETCH_OT_scale_selection(bpy.types.Operator):
 
         OVERLAY_STATE.clear()
         OVERLAY_STATE.modal_active = True
+        OVERLAY_STATE.track_measurement(context, event)
         self._refresh_scale(context, mx, my)
         context.window_manager.modal_handler_add(self)
-        context.area.tag_redraw()
+        tag_all_view3d_redraw(context)
         return {'RUNNING_MODAL'}
 
     def modal(self, context, event):
+        if event.type == 'MOUSEMOVE':
+            OVERLAY_STATE.track_measurement(context, event)
         if context.area is not None:
             context.area.tag_redraw()
         if event.type in NAVIGATION_EVENTS or (event.alt and event.type == 'Z'):
@@ -377,8 +735,7 @@ class SKETCH_OT_scale_selection(bpy.types.Operator):
                 ref_span = getattr(self, "ref_span_world", 1.0)
                 val = parse_scale_or_length_vcb(self.typed_buffer, ref_span)
                 if val is None:
-                    self.typed_buffer = ""
-                    OVERLAY_STATE.typed_buffer = ""
+                    OVERLAY_STATE.measure_error = OVERLAY_STATE.measure_error or "Revisa la escala"
                     return {'RUNNING_MODAL'}
                 if self._commit_scale(context, val):
                     self._cleanup(context)
@@ -396,7 +753,7 @@ class SKETCH_OT_scale_selection(bpy.types.Operator):
         if event.type == 'LEFTMOUSE' and event.value == 'PRESS':
             self.last_mouse = (float(event.mouse_region_x), float(event.mouse_region_y))
             self._refresh_scale(context, *self.last_mouse)
-            if self._commit_scale(context, self.current_factor):
+            if not OVERLAY_STATE.measure_error and self._commit_scale(context, self.current_factor):
                 self._cleanup(context)
                 return {'FINISHED'}
             return {'RUNNING_MODAL'}
@@ -419,7 +776,7 @@ class SKETCH_OT_scale_selection(bpy.types.Operator):
         OVERLAY_STATE.clear()
         if context.area is not None:
             context.area.header_text_set(None)
-            context.area.tag_redraw()
+        tag_all_view3d_redraw(context)
 
 
 # =============================================================================
@@ -435,11 +792,13 @@ def resolve_scale_cage_target(context):
     if edit_obj is not None:
         cid = ensure_sketch_context(edit_obj)
         f_cnt, e_cnt = KERNEL.selection_counts(cid)
-        if f_cnt > 0 or e_cnt > 0:
+        if f_cnt > 0 or e_cnt > 0 or KERNEL.get_selected_vertices(cid):
             b = KERNEL.selection_bounds(cid)
             if b is not None:
                 return edit_obj, int(cid), True, False, Vector(b[0]), Vector(b[1])
 
+        if context.scene.sketch_snaps.edit_vertices:
+            return None
         if is_sketch_group(act) and act != edit_obj and act.parent == edit_obj and act.select_get():
             b_grp = compute_hierarchy_local_bounds(act)
             if b_grp is not None:
@@ -592,7 +951,7 @@ class SKETCH_OT_scale_cage(bpy.types.Operator):
     """Jaula de Escala 3D de 27 Grips estilo SketchUp (Shift+S): esquinas uniformes, caras axiales, Ctrl centro, -1 espejo y medidas con unidades"""
 
     bl_idname = "sketch_mode.scale_cage"
-    bl_label = "Sketch Scale Cage (27 Grips)"
+    bl_label = "Scale Cage (27 Grips)"
     bl_options = {'REGISTER', 'UNDO'}
 
 
@@ -603,7 +962,7 @@ class SKETCH_OT_scale_cage(bpy.types.Operator):
     factor: bpy.props.FloatProperty(name="Factor", default=1., precision=4, options={'SKIP_SAVE'})
 
     def execute(self, context):
-        if not math.isfinite(self.factor) or abs(self.factor) < 1e-4:
+        if not math.isfinite(self.factor) or 0.0 < abs(self.factor) < 1e-4:
             return {'CANCELLED'}
         return replay_transform(self, context)
 
@@ -659,7 +1018,9 @@ class SKETCH_OT_scale_cage(bpy.types.Operator):
         gx, gy, gz = self.grip_code
         n_active = (1 if gx != 0 else 0) + (1 if gy != 0 else 0) + (1 if gz != 0 else 0)
         s = float(factor)
-        if abs(s) < 0.005:
+        if s == 0.0 and (n_active == 3 or shift_toggle):
+            return [1., 1., 0.]
+        if 0.0 < abs(s) < 0.005:
             s = -0.005 if s < 0 else 0.005
 
         # Esquinas (3 ejes): Uniforme 3D por defecto; Shift permite deformar solo ejes activos
@@ -708,6 +1069,16 @@ class SKETCH_OT_scale_cage(bpy.types.Operator):
             context.view_layer.update()
         return piv_w
 
+    def _cage_dimension_label(self) -> str:
+        gx, gy, gz = self.grip_code
+        axes = "".join(name for flag, name in ((gx, "X"), (gy, "Y"), (gz, "Z")) if flag)
+        if len(axes) == 3:
+            return "Diag. 3D"
+        suffix = " (unif.)" if self.shift_held else ""
+        if len(axes) == 1:
+            return f"Lado {axes}{suffix}"
+        return f"Diag. {axes}{suffix}"
+
     def _refresh_drag(self, context, mx: float, my: float):
         piv_loc, g_loc = self._pivot_and_grip_local(self.center_pivot)
         piv_w = self.orig_matrix @ piv_loc
@@ -718,6 +1089,8 @@ class SKETCH_OT_scale_cage(bpy.types.Operator):
             return
         axis_dir_w = handle_w / handle_len_w
         self.ref_span_world = handle_len_w * (2.0 if self.center_pivot else 1.0)
+        dim_label = self._cage_dimension_label()
+        explicit_unit = has_explicit_vcb_unit(self.typed_buffer)
 
         snap = solve_viewport_snap(
             context,
@@ -732,7 +1105,7 @@ class SKETCH_OT_scale_cage(bpy.types.Operator):
             start_pt=piv_w,
             axis_locked=True,
             typed_buffer=self.typed_buffer,
-            typed_prompt="Escala / -1 / Medida (m,cm,mm)",
+            typed_prompt=dim_label if explicit_unit else "Escala / -1 / Medida (m,cm,mm)",
             custom_axis_vec=axis_dir_w,
             locked_axis_code=4,
         )
@@ -749,25 +1122,56 @@ class SKETCH_OT_scale_cage(bpy.types.Operator):
             factor = 1.0
         if abs(factor) < 0.01:
             factor = -0.01 if factor < 0.0 else 0.01
+        typed = parse_scale_or_length_vcb(self.typed_buffer, getattr(self, "ref_span_world", 1.0))
+        OVERLAY_STATE.measure_error = ""
+        if self.typed_buffer and typed is None:
+            OVERLAY_STATE.measure_error = (
+                "Sin extensión en este tirador"
+                if explicit_unit and self.ref_span_world <= 1e-6
+                else "Revisa la escala"
+            )
+            OVERLAY_STATE.typed_buffer = self.typed_buffer
+            OVERLAY_STATE.extra_3d_batches = []
+            OVERLAY_STATE.current_pt = None
+            if not self.element_mode:
+                set_object_world_matrix(self.target_obj, self.orig_matrix)
+            if context.area is not None:
+                context.area.header_text_set(
+                    f"Jaula Escala [{dim_label}] | Ref: {self.ref_span_world:.3f} m | "
+                    f"{OVERLAY_STATE.measure_error}: {self.typed_buffer}_"
+                )
+            tag_all_view3d_redraw(context)
+            return
+        if typed is not None and math.isfinite(typed) and (typed == 0. or 1e-4 <= abs(typed) <= 1e8):
+            factor = typed
         self.current_factor = factor
 
         s_xyz = self._build_grip_scale_xyz(factor, self.shift_held)
         cage_lines = self._scaled_aabb_corners_world(piv_loc, s_xyz)
         batches = [(cage_lines, (1.0, 0.86, 0.14, 0.95), 2.2)] if cage_lines else []
 
-        if self.element_mode:
+        if self.element_mode or factor == 0.:
+            if not self.element_mode:
+                set_object_world_matrix(self.target_obj, self.orig_matrix)
             pts_loc = KERNEL.preview_scale_selection(
                 self.ctx_id,
                 [float(piv_loc.x), float(piv_loc.y), float(piv_loc.z)],
                 s_xyz,
                 None,
+                whole=not self.element_mode,
             )
             if len(pts_loc) >= 2:
                 batches.append(([self.orig_matrix @ Vector(p) for p in pts_loc], (0.18, 0.92, 0.98, 0.98), 2.8))
         else:
             self._apply_group_live_preview(context, piv_loc, s_xyz)
 
-        active_g_w = piv_w + axis_dir_w * (handle_len_w * factor)
+        active_g_w = self.orig_matrix @ (piv_loc + Vector(tuple((g_loc[i] - piv_loc[i]) * s_xyz[i] for i in range(3))))
+        if explicit_unit:
+            OVERLAY_STATE.measurement = (dim_label, f"{abs(factor) * self.ref_span_world:.4f} m")
+            OVERLAY_STATE.typed_prompt = dim_label
+        else:
+            OVERLAY_STATE.measurement = ("Escala", f"{factor:.4f}× · {dim_label} {abs(factor) * self.ref_span_world:.3f} m")
+            OVERLAY_STATE.typed_prompt = "Escala / -1 / Medida (m,cm,mm)"
         markers = [
             (piv_w, "DIAMOND" if self.center_pivot else "SQUARE", (1.0, 0.90, 0.18, 1.0), 7.0),
             (active_g_w, "SQUARE", (1.0, 0.22, 0.18, 1.0), 7.6),
@@ -779,12 +1183,13 @@ class SKETCH_OT_scale_cage(bpy.types.Operator):
             piv_txt = "Centro (#27)" if self.center_pivot else "Opuesto"
             f_txt = f"{self.typed_buffer}_" if self.typed_buffer else f"{factor:.4f}x ({abs(factor) * self.ref_span_world:.3f} m)"
             context.area.header_text_set(
-                f"Jaula Escala | Escala: {f_txt} | Pivote: {piv_txt} | "
+                f"Jaula Escala [{dim_label}] | Ref: {self.ref_span_world:.3f} m | Escala: {f_txt} | Pivote: {piv_txt} | "
                 f"[Ctrl]: Centro | [Shift]: Uniforme | [-1+Enter]: Espejo | [Ej: 2.5m o 150cm + Enter]"
             )
+        tag_all_view3d_redraw(context)
 
     def _commit_cage_scale(self, context, factor: float) -> bool:
-        if not math.isfinite(factor) or abs(factor) < 1e-4:
+        if not math.isfinite(factor) or 0.0 < abs(factor) < 1e-4:
             return False
         self.factor = factor
         piv_loc, _ = self._pivot_and_grip_local(self.center_pivot)
@@ -806,6 +1211,9 @@ class SKETCH_OT_scale_cage(bpy.types.Operator):
             sync_rust_to_blender_mesh(self.target_obj, self.ctx_id)
             self.element_modified = True
             return True
+
+        if factor == 0.:
+            return flatten_group(self, context, piv_loc, s_xyz)
 
         # Subgrupo cerrado: si es usuario único y hay espejo negativo sin subgrupos hijos, reflejar en Rust para mantener normales perfectas
         has_neg = (s_xyz[0] * s_xyz[1] * s_xyz[2]) < 0.0
@@ -916,12 +1324,15 @@ class SKETCH_OT_scale_cage(bpy.types.Operator):
 
         OVERLAY_STATE.clear()
         OVERLAY_STATE.modal_active = True
+        OVERLAY_STATE.track_measurement(context, event)
         self._refresh_drag(context, mx, my)
         context.window_manager.modal_handler_add(self)
-        context.area.tag_redraw()
+        tag_all_view3d_redraw(context)
         return {'RUNNING_MODAL'}
 
     def modal(self, context, event):
+        if event.type == 'MOUSEMOVE':
+            OVERLAY_STATE.track_measurement(context, event)
         if context.area is not None:
             context.area.tag_redraw()
         if event.type in NAVIGATION_EVENTS or (event.alt and event.type == 'Z'):
@@ -964,8 +1375,7 @@ class SKETCH_OT_scale_cage(bpy.types.Operator):
             if self.typed_buffer:
                 val = parse_scale_or_length_vcb(self.typed_buffer, self.ref_span_world)
                 if val is None:
-                    self.typed_buffer = ""
-                    OVERLAY_STATE.typed_buffer = ""
+                    OVERLAY_STATE.measure_error = OVERLAY_STATE.measure_error or "Revisa la escala"
                     return {'RUNNING_MODAL'}
                 if self._commit_cage_scale(context, val):
                     self._cleanup(context)
@@ -985,7 +1395,7 @@ class SKETCH_OT_scale_cage(bpy.types.Operator):
             if drag_px >= 8.0 and abs(self.current_factor - 1.0) > 1e-4:
                 self.last_mouse = (float(event.mouse_region_x), float(event.mouse_region_y))
                 self._refresh_drag(context, *self.last_mouse)
-                if self._commit_cage_scale(context, self.current_factor):
+                if not OVERLAY_STATE.measure_error and self._commit_cage_scale(context, self.current_factor):
                     self._cleanup(context)
                     return {'FINISHED'}
             return {'RUNNING_MODAL'}
@@ -993,7 +1403,7 @@ class SKETCH_OT_scale_cage(bpy.types.Operator):
         if event.type == 'LEFTMOUSE' and event.value == 'PRESS':
             self.last_mouse = (float(event.mouse_region_x), float(event.mouse_region_y))
             self._refresh_drag(context, *self.last_mouse)
-            if self._commit_cage_scale(context, self.current_factor):
+            if not OVERLAY_STATE.measure_error and self._commit_cage_scale(context, self.current_factor):
                 self._cleanup(context)
                 return {'FINISHED'}
             return {'RUNNING_MODAL'}
@@ -1016,4 +1426,4 @@ class SKETCH_OT_scale_cage(bpy.types.Operator):
         OVERLAY_STATE.clear()
         if context.area is not None:
             context.area.header_text_set(None)
-            context.area.tag_redraw()
+        tag_all_view3d_redraw(context)

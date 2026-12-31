@@ -28,10 +28,13 @@ def box(name):
 
 def shortcuts_and_paint():
     expected = {
-        ("F", True, False): "flip_planes", ("F", False, False): "follow_me",
-        ("K", False, False): "paint_tool", ("S", False, True): "section_tool",
-        ("D", False, True): "dimension_tool", ("G", False, True): "make_component",
-        ("P", False, True): "push_pull_normals", ("D", True, False): "divide_edge",
+        ("M", True, False): "flip_planes", ("S", False, True): "follow_me",
+        ("X", False, True): "eraser", ("E", False, False): "push_pull",
+        ("F", False, False): "offset", ("R", True, False): "rotate",
+        ("X", True, True): "axes_tool",
+        ("K", False, False): "paint_tool", ("S", True, True): "section_tool",
+        ("D", False, True): "linked_move", ("D", True, True): "dimension_tool", ("G", False, True): "make_component",
+        ("E", False, True): "push_pull_normals", ("D", True, False): "divide_edge",
     }
     assert len({row[5:9] for row in keys.SHORTCUT_SPECS}) == len(keys.SHORTCUT_SPECS)
     for name in ("Object Mode", "3D View", "Frames"):

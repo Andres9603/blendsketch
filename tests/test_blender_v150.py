@@ -25,10 +25,10 @@ def main():
         assert len(cls_names) == len(set(cls_names)), f"Clases duplicadas en {fname}: {cls_names}"
         assert len(fn_names) == len(set(fn_names)), f"Funciones duplicadas en {fname}: {fn_names}"
 
-    print("=== [TEST 1] Regresión v1.5.0 (22 herramientas + 80 clases + grupo desplegable Push/Pull limpio) ===")
+    print("=== [TEST 1] Regresión v1.5.0 (28 herramientas + 98 clases + grupo desplegable Push/Pull limpio) ===")
     blender_addon.register()
-    assert len(blender_addon.TOOLS) == 22, f"Esperaba 22 herramientas, obtuvo {len(blender_addon.TOOLS)}"
-    assert len(blender_addon.CLASSES) == 80, f"Esperaba 80 clases, obtuvo {len(blender_addon.CLASSES)}"
+    assert len(blender_addon.TOOLS) == 28, f"Esperaba 28 herramientas, obtuvo {len(blender_addon.TOOLS)}"
+    assert len(blender_addon.CLASSES) == 98, f"Esperaba 98 clases, obtuvo {len(blender_addon.CLASSES)}"
 
     # Verificar en la estructura interna de la barra T que el grupo desplegable Push/Pull contiene EXACTAMENTE las 4 variantes
     # y NO absorbió a `follow_me_tool` ni a `flip_tool`!
@@ -55,7 +55,7 @@ def main():
     assert "sketch_mode.follow_me_tool" in top_ids, "Follow Me debe seguir en nivel superior de la barra T"
     assert "sketch_mode.flip_tool" in top_ids, "Sketch Flip 3D debe estar en nivel superior de la barra T"
 
-    # Verificar que todas las 22 WorkSpaceTools tienen `draw_cursor` y clave de icono en `TOOL_ID_TO_CURSOR_KEY`
+    # Verificar que todas las 28 WorkSpaceTools tienen `draw_cursor` y clave de icono en `TOOL_ID_TO_CURSOR_KEY`
     for tool_cls, _kw in blender_addon.TOOLS:
         assert getattr(tool_cls, "draw_cursor", None) is viewport_overlay.draw_sketch_workspace_tool_cursor
         assert tool_cls.bl_idname in viewport_overlay.TOOL_ID_TO_CURSOR_KEY, f"Falta icono cursor para {tool_cls.bl_idname}"

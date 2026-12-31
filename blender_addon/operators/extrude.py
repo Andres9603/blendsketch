@@ -21,7 +21,7 @@ from ..viewport_overlay import (
     loop_to_line_pairs,
     set_overlay_cursor,
 )
-from .input import NAVIGATION_EVENTS, parse_vcb_length_meters, vcb_length_char_from_event
+from .input import NAVIGATION_EVENTS, signed_vcb_length, vcb_length_char_from_event
 from . import snap as snap_state
 from .snap import (
     _raycast_scene_sketch_object,
@@ -42,7 +42,7 @@ class SKETCH_OT_push_pull(bpy.types.Operator):
     """Extruye caras planas a lo largo de su normal y abre vanos automáticamente al tocar la cara opuesta"""
 
     bl_idname = "sketch_mode.push_pull"
-    bl_label = "Sketch Push/Pull"
+    bl_label = "Push/Pull"
     bl_options = {'REGISTER', 'UNDO'}
 
     distance: bpy.props.FloatProperty(name="Distancia (m)", default=0.25, unit='LENGTH')
@@ -122,7 +122,52 @@ class SKETCH_OT_push_pull(bpy.types.Operator):
                     break
 
         self.current_dist = float(dist)
-        offset_vec = self.normal_world * self.current_dist
+        if dist < -1e-6:
+            self.last_sign = -1.0
+        elif dist > 1e-6:
+            self.last_sign = 1.0
+
+        OVERLAY_STATE.measure_error = ""
+        OVERLAY_STATE.typed_prompt = "Extrusión (m)"
+        OVERLAY_STATE.typed_buffer = self.typed_buffer
+        set_overlay_cursor(context, mx, my, tool_key="PUSH_PULL", badge="+" if getattr(self, "create_new_face", False) else "")
+
+        if self.typed_buffer:
+            val, err = signed_vcb_length(self.typed_buffer)
+            if err:
+                OVERLAY_STATE.measure_error = err
+                self.effective_dist = None
+                OVERLAY_STATE.hover_visible = False
+                OVERLAY_STATE.start_pt = None
+                OVERLAY_STATE.current_pt = None
+                OVERLAY_STATE.snap_kind = "NONE"
+                OVERLAY_STATE.label = ""
+                OVERLAY_STATE.measurement = ("Extrusión", "")
+                OVERLAY_STATE.extra_3d_batches = [
+                    (loop_to_line_pairs(lp, closed=True), (1.0, 0.82, 0.20, 0.55), 1.6)
+                    for lp in [self.outer_world] + self.holes_world
+                ]
+                if context.area is not None:
+                    plus_txt = " [+ Nueva Cara]" if getattr(self, "create_new_face", False) else ""
+                    context.area.header_text_set(
+                        f"Push/Pull{plus_txt} | Distancia: {self.typed_buffer}_ ({err}) | [Retroceso] para corregir"
+                    )
+                return
+            drag_sign = -1.0 if self.current_dist < -1e-6 else (1.0 if self.current_dist > 1e-6 else getattr(self, "last_sign", 1.0))
+            effective_dist = -abs(val) if self.typed_buffer.lstrip().startswith('-') else (abs(val) * drag_sign)
+            if abs(effective_dist - self.current_dist) > 1e-6:
+                snap_kind = "NONE"
+                ref_label = ""
+                for opp_d in self.opposing_distances:
+                    if abs(effective_dist - opp_d) <= 1e-4:
+                        ref_label = f"Abrir Vano ({opp_d:+.3f} m)"
+                        snap_kind = "ON_FACE"
+                        break
+        else:
+            effective_dist = self.current_dist
+
+        self.effective_dist = float(effective_dist)
+        offset_vec = self.normal_world * self.effective_dist
 
         preview_col = (1.0, 0.52, 0.12, 0.98) if snap_kind == "ON_FACE" else (0.20, 0.90, 1.0, 0.95)
         batches = []
@@ -140,19 +185,28 @@ class SKETCH_OT_push_pull(bpy.types.Operator):
         OVERLAY_STATE.current_pt = self.hit_origin + offset_vec
         OVERLAY_STATE.snap_kind = snap_kind
         OVERLAY_STATE.label = ref_label
-        OVERLAY_STATE.typed_prompt = "Extrusión (m)"
-        OVERLAY_STATE.typed_buffer = self.typed_buffer
+        OVERLAY_STATE.measurement = ("Extrusión", f"{self.effective_dist:+.4f} m")
         OVERLAY_STATE.extra_3d_batches = batches
-        set_overlay_cursor(context, mx, my, tool_key="PUSH_PULL", badge="+" if getattr(self, "create_new_face", False) else "")
 
         if context.area is not None:
-            d_txt = f"{self.typed_buffer}_ m" if self.typed_buffer else f"{self.current_dist:+.4f} m"
+            d_txt = f"{self.typed_buffer}_" if self.typed_buffer else f"{self.effective_dist:+.4f} m"
             ref_txt = f" [{ref_label}]" if ref_label else ""
             plus_txt = " [+ Nueva Cara]" if getattr(self, "create_new_face", False) else ""
             rep_txt = f" | [Doble Clic]: Repetir ({_LAST_PUSH_PULL_DIST:+.3f}m)" if _LAST_PUSH_PULL_DIST is not None else ""
             context.area.header_text_set(
                 f"Push/Pull{plus_txt} | Distancia: {d_txt}{ref_txt} | [Ctrl]: +Nueva Cara{rep_txt} | [Número+Enter]"
             )
+
+    def _accept(self, context):
+        if self.typed_buffer and OVERLAY_STATE.measure_error:
+            self.report({'WARNING'}, OVERLAY_STATE.measure_error)
+            return {'RUNNING_MODAL'}
+        if self.effective_dist is None or abs(self.effective_dist) <= 1e-6:
+            return {'RUNNING_MODAL'}
+        if self._commit(context, self.effective_dist):
+            self._cleanup(context)
+            return {'FINISHED'}
+        return {'RUNNING_MODAL'}
 
     def _commit(self, context, world_dist: float) -> bool:
         if abs(world_dist) <= 1e-6:
@@ -174,7 +228,7 @@ class SKETCH_OT_push_pull(bpy.types.Operator):
             if hit_grp is not None and is_sketch_group(hit_grp):
                 self.report(
                     {'INFO'},
-                    f"'{hit_grp.name}' es un Grupo cerrado: usa Sketch Select (Doble Clic) o el botón 'Editar' para modificarlo",
+                    f"'{hit_grp.name}' es un Grupo cerrado: usa Select (Doble Clic) o el botón 'Editar' para modificarlo",
                 )
             else:
                 self.report({'INFO'}, "Haz clic sobre una cara cerrada para usar Push/Pull")
@@ -194,24 +248,29 @@ class SKETCH_OT_push_pull(bpy.types.Operator):
         self.press_mouse = (float(event.mouse_region_x), float(event.mouse_region_y))
         self.last_mouse = self.press_mouse
         self.current_dist = 0.0
+        self.effective_dist = 0.0
+        self.last_sign = 1.0
         self.typed_buffer = ""
         self.create_new_face = bool(event.ctrl)
         self.invoke_time = time.perf_counter()
 
         OVERLAY_STATE.clear()
         OVERLAY_STATE.modal_active = True
+        OVERLAY_STATE.track_measurement(context, event)
         self._refresh(context, *self.last_mouse)
         context.window_manager.modal_handler_add(self)
         context.area.tag_redraw()
         return {'RUNNING_MODAL'}
 
     def modal(self, context, event):
+        if event.type == 'MOUSEMOVE':
+            OVERLAY_STATE.track_measurement(context, event)
         if context.area is not None:
             context.area.tag_redraw()
-        if event.type in NAVIGATION_EVENTS:
+        if event.type in NAVIGATION_EVENTS or (event.alt and event.type == 'Z'):
             return {'PASS_THROUGH'}
 
-        if event.type in {'LEFT_CTRL', 'RIGHT_CTRL'} and event.value == 'PRESS':
+        if event.type in {'LEFT_CTRL', 'RIGHT_CTRL'} and event.value == 'PRESS' and not getattr(event, "is_repeat", False):
             self.create_new_face = not self.create_new_face
             self._refresh(context, *self.last_mouse)
             return {'RUNNING_MODAL'}
@@ -231,18 +290,8 @@ class SKETCH_OT_push_pull(bpy.types.Operator):
             return {'RUNNING_MODAL'}
 
         if event.value == 'PRESS' and event.type in {'RET', 'NUMPAD_ENTER'}:
-            if self.typed_buffer:
-                val = parse_vcb_length_meters(self.typed_buffer)
-                if val is not None:
-                    # Si el usuario escribió un número positivo sin signo, respetar el sentido hacia donde arrastró
-                    if not self.typed_buffer.startswith('-') and self.current_dist < 0.0:
-                        val = -abs(val)
-                    if self._commit(context, val):
-                        self._cleanup(context)
-                        return {'FINISHED'}
-                else:
-                    self.typed_buffer = ""
-            return {'RUNNING_MODAL'}
+            self._refresh(context, *self.last_mouse)
+            return self._accept(context)
 
         if event.type == 'MOUSEMOVE':
             self.last_mouse = (float(event.mouse_region_x), float(event.mouse_region_y))
@@ -251,15 +300,17 @@ class SKETCH_OT_push_pull(bpy.types.Operator):
 
         if event.type == 'LEFTMOUSE' and event.value == 'RELEASE':
             drag_px = math.hypot(event.mouse_region_x - self.press_mouse[0], event.mouse_region_y - self.press_mouse[1])
-            if drag_px >= 10.0 and self._commit(context, self.current_dist):
-                self._cleanup(context)
-                return {'FINISHED'}
+            if drag_px >= 10.0:
+                self.last_mouse = (float(event.mouse_region_x), float(event.mouse_region_y))
+                self._refresh(context, *self.last_mouse)
+                return self._accept(context)
             return {'RUNNING_MODAL'}
 
         if event.type == 'LEFTMOUSE' and event.value == 'PRESS':
             drag_px = math.hypot(event.mouse_region_x - self.press_mouse[0], event.mouse_region_y - self.press_mouse[1])
             if (
-                drag_px <= 8.0
+                not self.typed_buffer
+                and drag_px <= 8.0
                 and (time.perf_counter() - getattr(self, "invoke_time", 0.0)) <= 0.42
                 and _LAST_PUSH_PULL_DIST is not None
             ):
@@ -267,11 +318,9 @@ class SKETCH_OT_push_pull(bpy.types.Operator):
                     self._cleanup(context)
                     return {'FINISHED'}
             self.last_mouse = (float(event.mouse_region_x), float(event.mouse_region_y))
+            self.press_mouse = self.last_mouse
             self._refresh(context, *self.last_mouse)
-            if self._commit(context, self.current_dist):
-                self._cleanup(context)
-                return {'FINISHED'}
-            return {'RUNNING_MODAL'}
+            return self._accept(context)
 
         if event.type in {'RIGHTMOUSE', 'ESC'} and event.value == 'PRESS':
             self._cleanup(context)
@@ -283,6 +332,9 @@ class SKETCH_OT_push_pull(bpy.types.Operator):
         self._cleanup(context)
 
     def _cleanup(self, context):
+        self.typed_buffer = ""
+        self.effective_dist = 0.0
+        self.last_sign = 1.0
         OVERLAY_STATE.clear()
         if context.area is not None:
             context.area.header_text_set(None)
@@ -304,6 +356,18 @@ _MULTI_PP_COLORS = {
     "INDIVIDUAL": (1.0, 0.76, 0.18, 0.96),
     "VECTOR": (0.92, 0.36, 0.98, 0.96),
 }
+
+
+def _multi_push_pull_local_params(obj_mat, mode: str, direction_world: Vector, world_dist: float):
+    """Convierte distancia mundial y dirección en parámetros locales idénticos para vista previa y confirmación."""
+    inv = obj_mat.inverted_safe().to_3x3()
+    local_mag = (inv @ (direction_world * world_dist)).length
+    local_signed = math.copysign(local_mag, world_dist)
+    vec_dir_loc = None
+    if mode == 'VECTOR':
+        vd = (inv @ direction_world).normalized()
+        vec_dir_loc = [float(vd.x), float(vd.y), float(vd.z)] if vd.length > 0.5 else [0.0, 0.0, 1.0]
+    return local_signed, vec_dir_loc
 
 
 def build_multi_push_pull_hover_batches(context, mx: float, my: float, mode: str = "NORMALS"):
@@ -354,7 +418,7 @@ class SKETCH_OT_multi_push_pull(bpy.types.Operator):
     """Extrusión avanzada Multi-Push/Pull inspirada en Blender + SketchUp: Por Normales/Curvas (Offset Even), Individual por Cara, y Vectorial/Eje Libre"""
 
     bl_idname = "sketch_mode.multi_push_pull"
-    bl_label = "Sketch Multi-Push/Pull"
+    bl_label = "Multi-Push/Pull"
     bl_options = {'REGISTER', 'UNDO'}
 
     mode: bpy.props.EnumProperty(
@@ -371,12 +435,12 @@ class SKETCH_OT_multi_push_pull(bpy.types.Operator):
         default=0.25,
     )
     offset_even: bpy.props.BoolProperty(
-        name="Espesor Uniforme (Offset Even)",
+        name="Espesor uniforme",
         description="Compensa automáticamente las esquinas en ángulo para mantener espesor perpendicular exacto (tecla Alt)",
         default=True,
     )
     keep_original: bpy.props.BoolProperty(
-        name="Conservar Base / Espesor (+)",
+        name="Conservar base",
         description="Conserva la cara o superficie original creando espesor sólido o tabique nuevo (tecla Ctrl)",
         default=False,
     )
@@ -407,10 +471,7 @@ class SKETCH_OT_multi_push_pull(bpy.types.Operator):
                     raise ValueError("No hay caras válidas en la selección original")
                 mat = get_effective_world_matrix(obj)
                 direction = Vector(params["direction"]) if self.mode == 'VECTOR' else (mat.to_3x3() @ Vector(info[2])).normalized()
-                inv = mat.inverted_safe().to_3x3()
-                local_mag = (inv @ (direction * self.distance)).length
-                signed = math.copysign(local_mag, self.distance)
-                vector = list((inv @ direction).normalized()) if self.mode == 'VECTOR' else None
+                signed, vector = _multi_push_pull_local_params(mat, self.mode, direction, self.distance)
                 count = KERNEL.apply_multi_push_pull(cid, self.mode, signed, params["seed"], params["sign"],
                     vector, self.offset_even, self.keep_original, params["smooth"])
                 if not count:
@@ -462,14 +523,48 @@ class SKETCH_OT_multi_push_pull(bpy.types.Operator):
             dist = s if s is not None else self.current_dist
 
         self.current_dist = float(dist)
-        inv_m3 = self.obj_mat.inverted_safe().to_3x3()
-        local_vec = inv_m3 @ (active_dir_w * self.current_dist)
-        local_mag = local_vec.length
-        local_signed = math.copysign(local_mag, self.current_dist)
-        vec_dir_loc = None
-        if self.mode == 'VECTOR':
-            vd = (inv_m3 @ active_dir_w).normalized()
-            vec_dir_loc = [float(vd.x), float(vd.y), float(vd.z)] if vd.length > 0.5 else [0.0, 0.0, 1.0]
+        if dist < -1e-6:
+            self.last_sign = -1.0
+        elif dist > 1e-6:
+            self.last_sign = 1.0
+
+        OVERLAY_STATE.measure_error = ""
+        OVERLAY_STATE.typed_prompt = f"Extrusión [{self.mode}]"
+        OVERLAY_STATE.typed_buffer = self.typed_buffer
+        badge = "+" if self.keep_original else ("E" if (self.mode == 'NORMALS' and self.offset_even) else "")
+        set_overlay_cursor(context, mx, my, tool_key=_MULTI_PP_CURSOR_KEYS.get(self.mode, "PUSH_PULL_NORMALS"), badge=badge)
+
+        if self.typed_buffer:
+            val, err = signed_vcb_length(self.typed_buffer)
+            if err:
+                OVERLAY_STATE.measure_error = err
+                self.effective_dist = None
+                OVERLAY_STATE.hover_visible = False
+                OVERLAY_STATE.start_pt = None
+                OVERLAY_STATE.current_pt = None
+                OVERLAY_STATE.snap_kind = "NONE"
+                OVERLAY_STATE.label = ""
+                OVERLAY_STATE.measurement = ("Extrusión", "")
+                base_hi = getattr(self, "base_highlight_world", [])
+                OVERLAY_STATE.extra_3d_batches = [(base_hi, (1.0, 0.84, 0.22, 0.55), 1.6)] if len(base_hi) >= 2 else []
+                if context.area is not None:
+                    plus_txt = " [+ Conservar Base]" if self.keep_original else ""
+                    context.area.header_text_set(
+                        f"Push/Pull {self.mode} ({self.face_count} caras){plus_txt} | Dist: {self.typed_buffer}_ ({err}) | [Retroceso] para corregir"
+                    )
+                return
+            drag_sign = -1.0 if self.current_dist < -1e-6 else (1.0 if self.current_dist > 1e-6 else getattr(self, "last_sign", 1.0))
+            effective_dist = -abs(val) if self.typed_buffer.lstrip().startswith('-') else (abs(val) * drag_sign)
+            if abs(effective_dist - self.current_dist) > 1e-6:
+                snap_kind = "NONE"
+                ref_label = ""
+        else:
+            effective_dist = self.current_dist
+
+        self.effective_dist = float(effective_dist)
+        local_signed, vec_dir_loc = _multi_push_pull_local_params(
+            self.obj_mat, self.mode, active_dir_w, self.effective_dist
+        )
 
         top_l, side_l, base_l = KERNEL.preview_multi_push_pull(
             int(self.ctx_id),
@@ -495,16 +590,12 @@ class SKETCH_OT_multi_push_pull(bpy.types.Operator):
             ax_col = AXIS_COLORS.get(self.locked_axis, (0.95, 0.28, 0.88, 1.0))
             batches.append(([self.hit_origin - active_dir_w * 15.0, self.hit_origin + active_dir_w * 15.0], ax_col, 1.8))
 
-        badge = "+" if self.keep_original else ("E" if (self.mode == 'NORMALS' and self.offset_even) else "")
-        set_overlay_cursor(context, mx, my, tool_key=_MULTI_PP_CURSOR_KEYS.get(self.mode, "PUSH_PULL_NORMALS"), badge=badge)
-
         OVERLAY_STATE.hover_visible = True
         OVERLAY_STATE.start_pt = self.hit_origin if self.mode == 'VECTOR' else None
-        OVERLAY_STATE.current_pt = self.hit_origin + active_dir_w * self.current_dist
+        OVERLAY_STATE.current_pt = self.hit_origin + active_dir_w * self.effective_dist
         OVERLAY_STATE.snap_kind = snap_kind
         OVERLAY_STATE.label = ref_label
-        OVERLAY_STATE.typed_prompt = f"Extrusión [{self.mode}]"
-        OVERLAY_STATE.typed_buffer = self.typed_buffer
+        OVERLAY_STATE.measurement = ("Extrusión", f"{self.effective_dist:+.4f} m")
         OVERLAY_STATE.extra_3d_batches = batches
 
         if context.area is not None:
@@ -513,13 +604,24 @@ class SKETCH_OT_multi_push_pull(bpy.types.Operator):
                 'INDIVIDUAL': "Individual (Cada Cara)",
                 'VECTOR': "Vectorial / Eje Libre",
             }
-            d_txt = f"{self.typed_buffer}_" if self.typed_buffer else f"{self.current_dist:+.4f} m"
+            d_txt = f"{self.typed_buffer}_" if self.typed_buffer else f"{self.effective_dist:+.4f} m"
             plus_txt = " [+ Conservar Base]" if self.keep_original else ""
             extra_hint = " | [Alt]: Espesor Uniforme" if self.mode == 'NORMALS' else (" | [X/Y/Z o Flechas]: Eje" if self.mode == 'VECTOR' else "")
             context.area.header_text_set(
                 f"Push/Pull {mode_names.get(self.mode, self.mode)} ({self.face_count} caras){plus_txt} | Dist: {d_txt} | "
                 f"[Ctrl]: +Base{extra_hint} | [Tab]: Cambiar Modo | [Medida+Enter]"
             )
+
+    def _accept(self, context):
+        if self.typed_buffer and OVERLAY_STATE.measure_error:
+            self.report({'WARNING'}, OVERLAY_STATE.measure_error)
+            return {'RUNNING_MODAL'}
+        if self.effective_dist is None or abs(self.effective_dist) <= 1e-6:
+            return {'RUNNING_MODAL'}
+        if self._commit(context, self.effective_dist):
+            self._cleanup(context)
+            return {'FINISHED'}
+        return {'RUNNING_MODAL'}
 
     def _commit(self, context, world_dist: float) -> bool:
         if abs(world_dist) <= 1e-6:
@@ -586,6 +688,7 @@ class SKETCH_OT_multi_push_pull(bpy.types.Operator):
 
         f_cnt, orig_l, norm_l, _hi = info
         self.face_count = int(f_cnt)
+        self.base_highlight_world = [self.obj_mat @ Vector(p) for p in _hi]
         self.hit_origin = Vector(picked.hit_world) if picked is not None else (self.obj_mat @ Vector(orig_l))
         avg_nw = (self.obj_mat.to_3x3() @ Vector(norm_l)).normalized()
         if avg_nw.length < 0.5:
@@ -598,30 +701,43 @@ class SKETCH_OT_multi_push_pull(bpy.types.Operator):
         self.press_mouse = (mx, my)
         self.last_mouse = (mx, my)
         self.current_dist = 0.0
+        self.effective_dist = 0.0
+        self.last_sign = 1.0
+        self.alt_pending = False
         self.typed_buffer = ""
         self.keep_original = bool(event.ctrl)
         self.invoke_time = time.perf_counter()
 
         OVERLAY_STATE.clear()
         OVERLAY_STATE.modal_active = True
+        OVERLAY_STATE.track_measurement(context, event)
         self._refresh(context, *self.last_mouse)
         context.window_manager.modal_handler_add(self)
         context.area.tag_redraw()
         return {'RUNNING_MODAL'}
 
     def modal(self, context, event):
+        if event.type == 'MOUSEMOVE':
+            OVERLAY_STATE.track_measurement(context, event)
         if context.area is not None:
             context.area.tag_redraw()
-        if event.type in NAVIGATION_EVENTS:
+        if event.type in NAVIGATION_EVENTS or (event.alt and event.type == 'Z'):
+            self.alt_pending = False
             return {'PASS_THROUGH'}
 
-        if event.value == 'PRESS' and event.type in {'LEFT_CTRL', 'RIGHT_CTRL'}:
-            self.keep_original = not self.keep_original
-            self._refresh(context, *self.last_mouse)
+        if event.type in {'LEFT_ALT', 'RIGHT_ALT'} and self.mode == 'NORMALS':
+            if event.value == 'PRESS' and not getattr(event, "is_repeat", False):
+                self.alt_pending = not (event.ctrl or event.shift or event.oskey)
+            elif event.value == 'RELEASE' and getattr(self, "alt_pending", False):
+                self.alt_pending = False
+                self.offset_even = not self.offset_even
+                self._refresh(context, *self.last_mouse)
             return {'RUNNING_MODAL'}
+        if event.value == 'PRESS':
+            self.alt_pending = False
 
-        if event.value == 'PRESS' and event.type in {'LEFT_ALT', 'RIGHT_ALT'} and self.mode == 'NORMALS':
-            self.offset_even = not self.offset_even
+        if event.value == 'PRESS' and event.type in {'LEFT_CTRL', 'RIGHT_CTRL'} and not getattr(event, "is_repeat", False):
+            self.keep_original = not self.keep_original
             self._refresh(context, *self.last_mouse)
             return {'RUNNING_MODAL'}
 
@@ -638,12 +754,16 @@ class SKETCH_OT_multi_push_pull(bpy.types.Operator):
             )
             if info is not None:
                 self.face_count = int(info[0])
+                self.base_highlight_world = [self.obj_mat @ Vector(p) for p in info[3]]
+                avg_nw = (self.obj_mat.to_3x3() @ Vector(info[2])).normalized()
+                if avg_nw.length >= 0.5:
+                    self.avg_normal_world = avg_nw
             self._refresh(context, *self.last_mouse)
             return {'RUNNING_MODAL'}
 
-        if self.mode == 'VECTOR' and event.value == 'PRESS' and not self.typed_buffer:
+        if self.mode == 'VECTOR' and event.value == 'PRESS' and not (event.alt or event.ctrl or event.oskey):
             ax_map = {'X': 1, 'RIGHT_ARROW': 1, 'Y': 2, 'LEFT_ARROW': 2, 'Z': 3, 'UP_ARROW': 3}
-            if event.type in ax_map and not event.alt:
+            if event.type in ax_map:
                 code = ax_map[event.type]
                 self.locked_axis = 0 if self.locked_axis == code else code
                 self.free_vec_world = self.avg_normal_world.copy()
@@ -674,16 +794,8 @@ class SKETCH_OT_multi_push_pull(bpy.types.Operator):
             return {'RUNNING_MODAL'}
 
         if event.value == 'PRESS' and event.type in {'RET', 'NUMPAD_ENTER'}:
-            if self.typed_buffer:
-                val = parse_vcb_length_meters(self.typed_buffer)
-                if val is not None:
-                    if not self.typed_buffer.startswith('-') and self.current_dist < 0.0:
-                        val = -abs(val)
-                    if self._commit(context, val):
-                        self._cleanup(context)
-                        return {'FINISHED'}
-                self.typed_buffer = ""
-            return {'RUNNING_MODAL'}
+            self._refresh(context, *self.last_mouse)
+            return self._accept(context)
 
         if event.type == 'MOUSEMOVE':
             self.last_mouse = (float(event.mouse_region_x), float(event.mouse_region_y))
@@ -692,15 +804,17 @@ class SKETCH_OT_multi_push_pull(bpy.types.Operator):
 
         if event.type == 'LEFTMOUSE' and event.value == 'RELEASE':
             drag_px = math.hypot(event.mouse_region_x - self.press_mouse[0], event.mouse_region_y - self.press_mouse[1])
-            if drag_px >= 10.0 and self._commit(context, self.current_dist):
-                self._cleanup(context)
-                return {'FINISHED'}
+            if drag_px >= 10.0:
+                self.last_mouse = (float(event.mouse_region_x), float(event.mouse_region_y))
+                self._refresh(context, *self.last_mouse)
+                return self._accept(context)
             return {'RUNNING_MODAL'}
 
         if event.type == 'LEFTMOUSE' and event.value == 'PRESS':
             drag_px = math.hypot(event.mouse_region_x - self.press_mouse[0], event.mouse_region_y - self.press_mouse[1])
             if (
-                drag_px <= 8.0
+                not self.typed_buffer
+                and drag_px <= 8.0
                 and (time.perf_counter() - getattr(self, "invoke_time", 0.0)) <= 0.42
                 and _LAST_PUSH_PULL_DIST is not None
             ):
@@ -708,11 +822,9 @@ class SKETCH_OT_multi_push_pull(bpy.types.Operator):
                     self._cleanup(context)
                     return {'FINISHED'}
             self.last_mouse = (float(event.mouse_region_x), float(event.mouse_region_y))
+            self.press_mouse = self.last_mouse
             self._refresh(context, *self.last_mouse)
-            if self._commit(context, self.current_dist):
-                self._cleanup(context)
-                return {'FINISHED'}
-            return {'RUNNING_MODAL'}
+            return self._accept(context)
 
         if event.type in {'RIGHTMOUSE', 'ESC'} and event.value == 'PRESS':
             self._cleanup(context)
@@ -724,6 +836,10 @@ class SKETCH_OT_multi_push_pull(bpy.types.Operator):
         self._cleanup(context)
 
     def _cleanup(self, context):
+        self.typed_buffer = ""
+        self.effective_dist = 0.0
+        self.last_sign = 1.0
+        self.alt_pending = False
         OVERLAY_STATE.clear()
         if context.area is not None:
             context.area.header_text_set(None)

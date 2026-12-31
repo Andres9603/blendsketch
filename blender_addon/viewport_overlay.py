@@ -15,7 +15,7 @@ from .hierarchy import (
     get_editing_context_object,
     get_effective_world_matrix,
     get_group_ancestor_chain,
-    get_local_clip_planes_for_object,
+    displayed_clip_planes,
     get_section_plane_world_ray,
     get_working_axes_world,
     is_descendant_of,
@@ -26,6 +26,11 @@ from .hierarchy import (
 )
 
 SKETCH_TOOL_IDS = {
+    "sketch_mode.arc_3pt_tool",
+    "sketch_mode.arc_center_tool",
+    "sketch_mode.polygon_tool",
+    "sketch_mode.rotated_rectangle_tool",
+    "sketch_mode.freehand_tool",
     "sketch_mode.select_tool",
     "sketch_mode.eraser_tool",
     "sketch_mode.paint_tool",
@@ -39,6 +44,7 @@ SKETCH_TOOL_IDS = {
     "sketch_mode.push_pull_vector_tool",
     "sketch_mode.follow_me_tool",
     "sketch_mode.offset_tool",
+    "sketch_mode.bevel_tool",
     "sketch_mode.move_array_tool",
     "sketch_mode.rotate_tool",
     "sketch_mode.scale_tool",
@@ -62,6 +68,11 @@ FACE_PICK_TOOL_IDS = {
 }
 
 TOOL_ID_TO_CURSOR_KEY = {
+    "sketch_mode.arc_3pt_tool": "ARC",
+    "sketch_mode.arc_center_tool": "ARC",
+    "sketch_mode.polygon_tool": "CIRCLE",
+    "sketch_mode.rotated_rectangle_tool": "RECTANGLE",
+    "sketch_mode.freehand_tool": "LINE",
     "sketch_mode.select_tool": "SELECT",
     "sketch_mode.eraser_tool": "ERASER",
     "sketch_mode.paint_tool": "PAINT",
@@ -75,6 +86,7 @@ TOOL_ID_TO_CURSOR_KEY = {
     "sketch_mode.push_pull_vector_tool": "PUSH_PULL_VECTOR",
     "sketch_mode.follow_me_tool": "FOLLOW_ME",
     "sketch_mode.offset_tool": "OFFSET",
+    "sketch_mode.bevel_tool": "BEVEL",
     "sketch_mode.move_array_tool": "MOVE",
     "sketch_mode.rotate_tool": "ROTATE",
     "sketch_mode.scale_tool": "SCALE",
@@ -117,6 +129,7 @@ class OverlayState:
 
     def clear(self):
         self.modal_active = False
+        self.picking_plane = False
         self.hover_visible = False
         self.start_pt = None
         self.current_pt = None
@@ -133,9 +146,15 @@ class OverlayState:
         self.label = ""
         self.typed_buffer = ""
         self.typed_prompt = "Medida"
+        self.measure_cursor = None
+        self.measure_error = ""
+        self.measurement = ("", "")
+        self.move_preview = None
         self.extra_3d_batches = []
         # Triángulos 3D translúcidos `[(pts_tris_world, rgba), ...]` (ej. Planos R/G/B de Sketch Flip 3D)
         self.extra_3d_tris = []
+        self.face_feedback = []
+        self.cleanup_feedback = []
         # Marcadores 2D proyectados desde coordenadas 3D del mundo: `[(world_pt, shape, rgba, radius_px), ...]`
         self.extra_2d_markers = []
         # Marcadores 2D directos en coordenadas de región `(px, py)`: `[(px, py, shape, rgba, radius_px), ...]`
@@ -147,6 +166,12 @@ class OverlayState:
         # Sobrescritura opcional de icono de herramienta y badge de modificador en el cursor (`+`, `-`, `±`, `~`, etc.)
         self.cursor_tool_key = ""
         self.cursor_badge = ""
+
+
+    def track_measurement(self, context, event):
+        region = context.region
+        if region is not None and region.type == 'WINDOW':
+            self.measure_cursor = (region.as_pointer(), event.mouse_region_x, event.mouse_region_y)
 
 
 OVERLAY_STATE = OverlayState()
@@ -166,14 +191,30 @@ def set_overlay_cursor(context, mx: float, my: float, tool_key: str | None = Non
     if area is not None:
         _LAST_CURSOR_AREA_PTR = area.as_pointer()
     if tool_key is not None:
+        if tool_key != OVERLAY_STATE.cursor_tool_key:
+            OVERLAY_STATE.cursor_badge = ""
         OVERLAY_STATE.cursor_tool_key = tool_key
     if badge is not None:
         OVERLAY_STATE.cursor_badge = badge
 
+DEFER_CAD_EDGES_TO_SKETCH_ENGINE = True
 _HANDLERS = []
 _CAD_WIRE_CACHE: dict[int, tuple[int, int, str, object]] = {}
-_DIM_TRI_CACHE: dict[int, tuple[int, int, object]] = {}
+_DIM_TRI_CACHE: dict[int, tuple[int, int, list, object]] = {}
 _NATIVE_DIM_CACHE: dict[str, tuple[int, int, object]] = {}
+
+
+def _is_sketch_engine_viewport(context) -> bool:
+    space = getattr(context, "space_data", None)
+    if space is None or getattr(space, "type", None) != "VIEW_3D":
+        return False
+    shading = getattr(space, "shading", None)
+    if shading is None:
+        return False
+    return (
+        shading.type in {"SOLID", "WIREFRAME"}
+        and getattr(shading, "sketch_engine_mode", "WORKBENCH") == "SKETCH_ENGINE"
+    )
 
 
 def get_active_sketch_tool_id(context) -> str | None:
@@ -476,23 +517,23 @@ def _get_or_build_cad_wire_batch(ctx_id: int, use_polyline: bool):
     return batch
 
 
-def _get_or_build_sketch_dim_tri_batch(ctx_id: int, tri_shader):
+def _get_or_build_sketch_dim_tri_batch(ctx_id: int, tri_shader, clips):
     uid = KERNEL.kernel_uid()
     rev = KERNEL.context_revision(ctx_id) or 0
     cached = _DIM_TRI_CACHE.get(ctx_id)
-    if cached is not None and cached[0] == uid and cached[1] == rev:
-        return cached[2]
+    if cached is not None and cached[:3] == (uid, rev, clips):
+        return cached[3]
 
-    verts_f, _eu, _ef, loop_verts, _le, _fids = KERNEL.export_mesh(ctx_id)
+    verts_f, _, _, loop_verts, *_ = KERNEL.export_mesh_ex(ctx_id, clips or None)
     if not verts_f or not loop_verts:
-        _DIM_TRI_CACHE[ctx_id] = (uid, rev, None)
+        _DIM_TRI_CACHE[ctx_id] = (uid, rev, clips, None)
         return None
     pts = [
         (verts_f[3 * vi], verts_f[3 * vi + 1], verts_f[3 * vi + 2])
         for vi in loop_verts
     ]
     batch = batch_for_shader(tri_shader, 'TRIS', {"pos": pts})
-    _DIM_TRI_CACHE[ctx_id] = (uid, rev, batch)
+    _DIM_TRI_CACHE[ctx_id] = (uid, rev, clips, batch)
     return batch
 
 
@@ -557,6 +598,7 @@ def _draw_all_sketch_cad_edges_and_selections(context, edit_obj):
     fade_others = edit_obj is not None and not hide_rest and (snaps is None or snaps.fade_rest_of_model)
     fade_strength = float(getattr(snaps, "fade_rest_strength", 0.52)) if snaps is not None else 0.52
     draw_cad = snaps is None or snaps.show_cad_edges
+    se_active = _is_sketch_engine_viewport(context)
     draw_guides = snaps is None or getattr(snaps, "show_guides", True)
     cad_style = getattr(snaps, "cad_style", "EDGES")
     is_xray = _is_viewport_xray_active(context) or cad_style == 'XRAY'
@@ -576,7 +618,7 @@ def _draw_all_sketch_cad_edges_and_selections(context, edit_obj):
                     continue
                 if is_sketch_object(obj):
                     cid_dim = ensure_sketch_context(obj)
-                    dim_batch = _get_or_build_sketch_dim_tri_batch(cid_dim, tri_shader)
+                    dim_batch = _get_or_build_sketch_dim_tri_batch(cid_dim, tri_shader, displayed_clip_planes(obj))
                     obj_w = get_effective_world_matrix(obj)
                     is_linked_inst = edit_obj.data == obj.data
                 else:
@@ -620,14 +662,9 @@ def _draw_all_sketch_cad_edges_and_selections(context, edit_obj):
                         guide_dashes_world.extend(build_dashed_3d_segments(aw, pw, dash_len=0.10, gap_len=0.08))
 
             # 1. Bordes CAD limpios (`HARD`), ocultando siempre las diagonales `HIDDEN` (con soporte de Section Plane en vivo)
-            local_clips = get_local_clip_planes_for_object(obj)
+            local_clips = displayed_clip_planes(obj)
             if obj == edit_obj and getattr(snaps, "inspect_normals", False):
-                if local_clips:
-                    vertices, _, _, indices, *_ = KERNEL.export_mesh_ex(ctx_id, local_clips)
-                    pts = [vertices[3*i:3*i+3] for i in indices]
-                    batch = batch_for_shader(tri_shader, 'TRIS', {"pos": pts}) if pts else None
-                else:
-                    batch = _get_or_build_sketch_dim_tri_batch(ctx_id, tri_shader)
+                batch = _get_or_build_sketch_dim_tri_batch(ctx_id, tri_shader, local_clips)
                 if batch is not None:
                     tri_shader.bind()
                     gpu.matrix.push()
@@ -642,39 +679,48 @@ def _draw_all_sketch_cad_edges_and_selections(context, edit_obj):
                         gpu.state.face_culling_set('NONE')
                         gpu.matrix.pop()
             if draw_cad:
-                if fade_others and not is_descendant_of(obj, edit_obj):
-                    col = (0.18, 0.25, 0.38, 0.55) if edit_obj.data == obj.data else (0.30, 0.32, 0.35, 0.25)
+                if se_active:
+                    if local_clips:
+                        _kept_w, cut_w = KERNEL.export_cad_wires_clipped(ctx_id, local_clips)
+                        if len(cut_w) >= 2:
+                            pts_cw = [obj_world @ Vector(p) for p in cut_w]
+                            _draw_world_line_batch(
+                                line_shader, use_poly, region, pts_cw, (0.96, 0.30, 0.14, 1.0), 3.4, sel_bias
+                            )
                 else:
-                    col = (0.06, 0.07, 0.09, 0.96)
+                    if fade_others and not is_descendant_of(obj, edit_obj):
+                        col = (0.18, 0.25, 0.38, 0.55) if edit_obj.data == obj.data else (0.30, 0.32, 0.35, 0.25)
+                    else:
+                        col = (0.06, 0.07, 0.09, 0.96)
 
-                if local_clips:
-                    kept_w, cut_w = KERNEL.export_cad_wires_clipped(ctx_id, local_clips)
-                    if len(kept_w) >= 2:
-                        pts_kw = [obj_world @ Vector(p) for p in kept_w]
-                        _draw_world_line_batch(line_shader, use_poly, region, pts_kw, col, 1.75, wire_bias)
-                    if len(cut_w) >= 2:
-                        pts_cw = [obj_world @ Vector(p) for p in cut_w]
-                        _draw_world_line_batch(
-                            line_shader, use_poly, region, pts_cw, (0.96, 0.30, 0.14, 1.0), 3.4, sel_bias
-                        )
-                else:
-                    batch = _get_or_build_cad_wire_batch(ctx_id, use_poly)
-                    if batch is not None:
-                        line_shader.bind()
-                        if use_poly:
-                            line_shader.uniform_float("viewportSize", (float(region.width), float(region.height)))
-                            line_shader.uniform_float("lineWidth", 1.75)
-                        else:
-                            gpu.state.line_width_set(1.5)
-                        line_shader.uniform_float("color", col)
-                        gpu.matrix.push()
-                        try:
-                            gpu.matrix.multiply_matrix(wire_bias @ obj_world)
-                            batch.draw(line_shader)
-                        finally:
-                            gpu.matrix.pop()
+                    if local_clips:
+                        kept_w, cut_w = KERNEL.export_cad_wires_clipped(ctx_id, local_clips)
+                        if len(kept_w) >= 2:
+                            pts_kw = [obj_world @ Vector(p) for p in kept_w]
+                            _draw_world_line_batch(line_shader, use_poly, region, pts_kw, col, 1.75, wire_bias)
+                        if len(cut_w) >= 2:
+                            pts_cw = [obj_world @ Vector(p) for p in cut_w]
+                            _draw_world_line_batch(
+                                line_shader, use_poly, region, pts_cw, (0.96, 0.30, 0.14, 1.0), 3.4, sel_bias
+                            )
+                    else:
+                        batch = _get_or_build_cad_wire_batch(ctx_id, use_poly)
+                        if batch is not None:
+                            line_shader.bind()
+                            if use_poly:
+                                line_shader.uniform_float("viewportSize", (float(region.width), float(region.height)))
+                                line_shader.uniform_float("lineWidth", 1.75)
+                            else:
+                                gpu.state.line_width_set(1.5)
+                            line_shader.uniform_float("color", col)
+                            gpu.matrix.push()
+                            try:
+                                gpu.matrix.multiply_matrix(wire_bias @ obj_world)
+                                batch.draw(line_shader)
+                            finally:
+                                gpu.matrix.pop()
 
-            if draw_cad and cad_style == 'PROFILE':
+            if draw_cad and not se_active and cad_style == 'PROFILE':
                 inv = obj_world.inverted_safe()
                 eye = (inv @ rv3d.view_matrix.inverted_safe().translation if rv3d.is_perspective
                        else inv.to_3x3() @ (rv3d.view_rotation @ Vector((0., 0., 1.))))
@@ -682,7 +728,7 @@ def _draw_all_sketch_cad_edges_and_selections(context, edit_obj):
                 if outline:
                     _draw_world_line_batch(line_shader, use_poly, region,
                                            [obj_world @ Vector(p) for p in outline], col, 3.5, wire_bias)
-            elif draw_cad and cad_style == 'XRAY':
+            elif draw_cad and not se_active and cad_style == 'XRAY':
                 pairs = KERNEL.export_cad_wires_clipped(ctx_id, local_clips)[0] if local_clips else KERNEL.export_cad_wires(ctx_id)
                 if pairs:
                     gpu.state.depth_test_set('GREATER')
@@ -747,8 +793,8 @@ def _draw_all_sketch_cad_edges_and_selections(context, edit_obj):
                         _draw_world_line_batch(line_shader, use_poly, region, dim_lines_w, dim_col, 1.7, sel_bias)
 
             # 1b. Aristas ocultas/suavizadas (`SOFT` / `USER_HIDDEN`) punteadas en Rayos-X (`Alt+Z`) o `Ctrl+Shift` Borrador
-            if draw_cad and (is_xray or OVERLAY_STATE.show_hidden_geometry):
-                hs_pairs = KERNEL.export_hidden_soft_wires(ctx_id)
+            if (draw_cad and (is_xray or OVERLAY_STATE.show_hidden_geometry)) or (obj == edit_obj and getattr(snaps, "edit_hidden", False)):
+                hs_pairs = KERNEL.export_hidden_soft_wires(ctx_id, local_clips)
                 if len(hs_pairs) >= 2:
                     hs_dashes_world = []
                     for i in range(0, len(hs_pairs) - 1, 2):
@@ -769,7 +815,7 @@ def _draw_all_sketch_cad_edges_and_selections(context, edit_obj):
             # 2. Resaltado azul de caras y aristas seleccionadas con `Sketch Select`
             f_sel, e_sel = KERNEL.selection_counts(ctx_id)
             if f_sel > 0 or e_sel > 0:
-                sel_lines, sel_tris = KERNEL.export_selection_overlay(ctx_id)
+                sel_lines, sel_tris = KERNEL.export_selection_overlay(ctx_id, local_clips)
                 if sel_tris:
                     tri_shader.bind()
                     tri_shader.uniform_float("color", (0.18, 0.56, 1.0, 0.42))
@@ -962,6 +1008,77 @@ def _draw_3d_tris(points, color):
     gpu.state.depth_test_set('NONE')
 
 
+def move_preview_sources(groups):
+    """Snapshot transforms once, with per-object batches built in the draw context."""
+    result = []
+    for root, original in groups:
+        stack = [(root, original)]
+        while stack:
+            obj, mat = stack.pop()
+            if is_sketch_section_plane(obj):
+                continue
+            if obj.type == 'MESH' and obj.visible_get() and len(obj.data.edges):
+                result.append([obj, mat, None])
+            for child in obj.children:
+                stack.append((child, mat @ child.matrix_parent_inverse @ child.matrix_basis))
+    return result
+
+
+def _draw_move_preview(region, sources, delta, color):
+    shader = gpu.shader.from_builtin('POLYLINE_UNIFORM_COLOR')
+    gpu.state.depth_test_set('NONE')
+    shader.bind()
+    shader.uniform_float("viewportSize", (float(region.width), float(region.height)))
+    shader.uniform_float("lineWidth", 2.5)
+    shader.uniform_float("color", color)
+    transform = delta if isinstance(delta, Matrix) else Matrix.Translation(delta)
+    for item in sources:
+        obj, original, batch = item
+        if batch is None:
+            if len(obj.data.edges) > 100000:
+                indices = [(i, (i // 4) * 4 + (i + 1) % 4) for i in range(8)]
+                indices.extend((i, i + 4) for i in range(4))
+                batch = batch_for_shader(shader, 'LINES', {"pos": list(obj.bound_box)}, indices=indices)
+            elif is_sketch_object(obj):
+                batch = _get_or_build_cad_wire_batch(ensure_sketch_context(obj), True)
+            else:
+                import numpy as np
+                coords = np.empty(len(obj.data.vertices) * 3, dtype=np.float32)
+                indices = np.empty(len(obj.data.edges) * 2, dtype=np.int32)
+                obj.data.vertices.foreach_get("co", coords)
+                obj.data.edges.foreach_get("vertices", indices)
+                batch = batch_for_shader(shader, 'LINES', {"pos": coords.reshape(-1, 3)},
+                                         indices=indices.reshape(-1, 2))
+            item[2] = batch if batch is not None else False
+        if batch:
+            with gpu.matrix.push_pop():
+                gpu.matrix.multiply_matrix(transform @ original)
+                batch.draw(shader)
+
+
+def _draw_control_vertices(context, obj):
+    groups = KERNEL.export_control_vertices(ensure_sketch_context(obj), displayed_clip_planes(obj))
+    shader = gpu.shader.from_builtin('UNIFORM_COLOR')
+    ui = context.preferences.system.ui_scale
+    depth = gpu.state.depth_test_get()
+    try:
+        gpu.state.depth_test_set('NONE')
+        with gpu.matrix.push_pop():
+            gpu.matrix.multiply_matrix(get_effective_world_matrix(obj))
+            for points, color, size in zip(groups, ((0.1, 0.84, 1., 1.), (1., 0.54, 0.04, 1.)), (6., 9.)):
+                if not points:
+                    continue
+                batch = batch_for_shader(shader, 'POINTS', {"pos": points})
+                shader.bind()
+                for width, tint in ((size + 3., (0.02, 0.04, 0.08, 1.)), (size, color)):
+                    gpu.state.point_size_set(width * ui)
+                    shader.uniform_float("color", tint)
+                    batch.draw(shader)
+    finally:
+        gpu.state.point_size_set(1.)
+        gpu.state.depth_test_set(depth)
+
+
 def _draw_view3d_post_view():
     context = bpy.context
     sync_overlay_tool(context)
@@ -970,9 +1087,20 @@ def _draw_view3d_post_view():
     gpu.state.blend_set('ALPHA')
     try:
         _draw_all_sketch_cad_edges_and_selections(context, edit_obj)
+        from .workplane import current, grid, DRAW_TOOLS
+        plane = current(edit_obj)
+        on_plane = plane and get_active_sketch_tool_id(context) in DRAW_TOOLS
+        if on_plane and not OVERLAY_STATE.picking_plane and context.region_data:
+            for pts, col, width in grid(plane, context.region_data):
+                _draw_3d_line(pts, col, width=width)
+        if edit_obj and edit_obj.visible_get() and context.scene.sketch_snaps.edit_vertices:
+            _draw_control_vertices(context, edit_obj)
 
         if not OVERLAY_STATE.modal_active and get_active_sketch_tool_id(context) is None:
             return
+
+        if OVERLAY_STATE.move_preview is not None:
+            _draw_move_preview(context.region, *OVERLAY_STATE.move_preview)
 
         has_segment = OVERLAY_STATE.start_pt is not None and OVERLAY_STATE.current_pt is not None
         has_hover_guides = OVERLAY_STATE.current_pt is not None and (
@@ -1006,6 +1134,8 @@ def _draw_view3d_post_view():
 
         if has_segment:
             _ow_w, xw_w, yw_w, zw_w, _ = get_working_axes_world(context, edit_obj)
+            if on_plane:
+                xw_w, yw_w, zw_w = plane[1:4]
             work_axes_map = {1: xw_w, 2: yw_w, 3: zw_w}
             if OVERLAY_STATE.axis_locked and OVERLAY_STATE.locked_axis_code in (-1, -2, -3):
                 plane_axes = {-1: (2, 3), -2: (1, 3), -3: (1, 2)}[OVERLAY_STATE.locked_axis_code]
@@ -1165,17 +1295,27 @@ def _draw_2d_marker(px, py, shape: str, color, radius=6.5):
         gpu.state.line_width_set(1.0)
 
 
-def _cursor_icon_center(region, mx, my):
-    """Mantener el medallón y la insignia visibles sin tapar el punto de captura."""
-    def center(pos, length, offset):
-        if length <= 34:
-            return length * 0.5
-        proposed = pos + offset
-        if not 17 <= proposed <= length - 17:
-            proposed = pos - offset
-        return min(max(proposed, 17), length - 17)
+def _cursor_icon_center(region, mx, my, bounds=None, ui=1.):
+    """Keep the badge inside the usable viewport even with overlapping shelves."""
+    left, right, top = bounds or (0, region.width, region.height)
+    radius = 17 * ui
 
-    return center(mx, region.width, 20.0), center(my, region.height, -20.0)
+    def center(pos, low, high, offset):
+        if high - low <= 2 * radius:
+            return (high + low) / 2
+        target = pos + offset
+        if not low + radius <= target <= high - radius:
+            target = pos - offset
+        return min(max(target, low + radius), high - radius)
+
+    return center(mx, left, right, 20 * ui), center(my, 0, top, -20 * ui)
+
+
+def _cursor_in_view(context, mx, my):
+    if getattr(context, "area", None) is None:
+        return _cursor_icon_center(context.region, mx, my)
+    return _cursor_icon_center(context.region, mx, my, _measure_bounds(context),
+                               context.preferences.system.ui_scale)
 
 
 def _draw_2d_stroked_lines(shader, pts: list[tuple[float, float]], color, width: float = 2.0):
@@ -1230,6 +1370,19 @@ def _arrow_head_lines_2d(tip_x: float, tip_y: float, dir_x: float, dir_y: float,
 
 
 def _draw_tool_cursor_icon_geometry(cx: float, cy: float, tool_key: str, badge: str):
+    ui = bpy.context.preferences.system.ui_scale
+    with gpu.matrix.push_pop():
+        gpu.matrix.translate((cx, cy, 0.))
+        gpu.matrix.scale((ui, ui, 1.))
+        _draw_cursor_shape(0., 0., tool_key, badge)
+    if badge:
+        blf.size(0, 10.5 * ui)
+        blf.position(0, cx + 6.2 * ui, cy - 13.1 * ui, 0.)
+        blf.color(0, 1., 1., 1., 1.)
+        blf.draw(0, badge[:2])
+
+
+def _draw_cursor_shape(cx, cy, tool_key, badge):
     shader = gpu.shader.from_builtin('UNIFORM_COLOR')
     shader.bind()
 
@@ -1400,6 +1553,12 @@ def _draw_tool_cursor_icon_geometry(cx: float, cy: float, tool_key: str, badge: 
             2.1,
         )
 
+    elif tool_key == "BEVEL":
+        outline = [(cx-7, cy-7), (cx-7, cy+7), (cx+1, cy+7),
+                   (cx+7, cy+1), (cx+7, cy-7)]
+        _draw_2d_stroked_lines(shader, _loop_to_pairs_2d(outline, True), (0.86, 0.93, 1., 1.), 1.8)
+        _draw_2d_stroked_lines(shader, outline[2:4], (0.05, 0.72, 1., 1.), 3.4)
+
     elif tool_key == "OFFSET":
         outer = [(cx - 7.2, cy - 6.2), (cx + 7.2, cy - 6.2), (cx + 7.2, cy + 6.2), (cx - 7.2, cy + 6.2)]
         inner = [(cx - 3.4, cy - 2.6), (cx + 3.4, cy - 2.6), (cx + 3.4, cy + 2.6), (cx - 3.4, cy + 2.6)]
@@ -1531,16 +1690,14 @@ def _draw_tool_cursor_icon_geometry(cx: float, cy: float, tool_key: str, badge: 
     if badge:
         bx, by = cx + 9.5, cy - 9.5
         if badge == "+":
-            b_col = (0.16, 0.82, 0.36, 0.96)
+            b_col = (0.02, 0.58, 0.89, 0.98) if tool_key == "MOVE" else (0.16, 0.82, 0.36, 0.96)
+        elif badge == "L":
+            b_col = (0.61, 0.18, 0.94, 0.98)
         elif badge == "-":
             b_col = (0.92, 0.26, 0.26, 0.96)
         else:
             b_col = (0.20, 0.62, 0.98, 0.96)
         _draw_2d_marker(bx, by, "CIRCLE", b_col, radius=5.6)
-        blf.size(0, 10.5)
-        blf.position(0, bx - 3.3, by - 3.6, 0.0)
-        blf.color(0, 1.0, 1.0, 1.0, 1.0)
-        blf.draw(0, badge[:2])
 
 
 def draw_sketch_workspace_tool_cursor(context, tool, xy):
@@ -1557,7 +1714,10 @@ def draw_sketch_workspace_tool_cursor(context, tool, xy):
     if not tool_key or context.region is None:
         return
     badge = OVERLAY_STATE.cursor_badge if tool_key == override else ""
-    cx, cy = _cursor_icon_center(context.region, float(xy[0]), float(xy[1]))
+    # WorkSpaceTool.draw_cursor uses window coordinates. POST_PIXEL is region-local.
+    ox, oy = getattr(context.region, "x", 0), getattr(context.region, "y", 0)
+    cx, cy = _cursor_in_view(context, float(xy[0])-ox, float(xy[1])-oy)
+    cx, cy = cx + ox, cy + oy
     gpu.state.blend_set('ALPHA')
     try:
         _draw_tool_cursor_icon_geometry(cx, cy, tool_key, badge)
@@ -1581,8 +1741,188 @@ def _draw_tool_cursor_icon_fallback(context, region):
     mx, my = _LAST_CURSOR_XY
     if mx < 2.0 or my < 2.0 or mx > float(region.width - 2) or my > float(region.height - 2):
         return
-    cx, cy = _cursor_icon_center(region, mx, my)
+    cx, cy = _cursor_in_view(context, mx, my)
     _draw_tool_cursor_icon_geometry(cx, cy, OVERLAY_STATE.cursor_tool_key, OVERLAY_STATE.cursor_badge)
+
+
+def _draw_cleanup_report(region, rows, ui):
+    # Fit the panel below the breadcrumb even in a split viewport.
+    blf.size(0, 13 * ui)
+    width = max(blf.dimensions(0, msg)[0] for msg, _ in rows) + 26 * ui
+    ui *= min(1., max(.1, (region.width - 70 * ui) / width),
+              max(.1, (region.height - 86 * ui) / ((21 * len(rows) + 16) * ui)))
+    blf.size(0, max(1, 13 * ui))
+    width = max(blf.dimensions(0, msg)[0] for msg, _ in rows) + 26 * ui
+    x, y = 61 * ui, region.height - max(75., 75 * ui)
+    bottom = y - (21 * len(rows) + 14) * ui
+    shader = gpu.shader.from_builtin('UNIFORM_COLOR')
+    shader.bind()
+    for right, color in ((x + width, (.015, .022, .036, .93)), (x + 3 * ui, (.12, .69, 1., 1.))):
+        quad = _quad_to_tris_2d((x, y), (right, y), (right, bottom), (x, bottom))
+        _draw_2d_tris(shader, quad, color)
+    for i, (msg, color) in enumerate(rows):
+        blf.position(0, x + 13 * ui, y - (22 + 21 * i) * ui, 0.)
+        blf.color(0, *color)
+        blf.draw(0, msg)
+
+
+def _measure_content(state, mode):
+    if mode == 'CLASSIC' or not state.modal_active or not state.measure_cursor:
+        return None
+    title, live = state.measurement
+    raw = state.typed_buffer
+    if not raw:
+        return (title, live, False) if live and mode == 'LIVE' else None
+    if state.measure_error:
+        return state.measure_error, raw, True
+    if title in {"Distancia", "Ángulo", "Serie"} and (
+        raw.startswith(('*', '/', 'x', 'X'))
+        or (len(raw) >= 2 and raw[-1] in ('*', 'x', 'X') and raw[:-1].isdigit())
+    ):
+        title = "Serie"
+    elif raw.endswith('s'):
+        title = "Segmentos"
+    elif raw.endswith('p'):
+        title = "Lados"
+    elif title == "Ancho × alto":
+        title = "Alto" if "," in raw or ";" in raw else "Ancho"
+    elif title == "Ancho" and (',' in raw or ';' in raw):
+        title = "Ángulo"
+    elif title == "Ángulo" and (':' in raw or '%' in raw):
+        title = "Pendiente"
+    return title or state.typed_prompt, raw, True
+
+
+def _measure_bounds(context):
+    region = context.region
+    left, right = 0, region.width
+    # Overlapping tool shelf and N panel can cover part of the WINDOW region.
+    for side in context.area.regions:
+        if side.width <= 1 or side.type not in {'TOOLS', 'UI'}:
+            continue
+        if side.y >= region.y + region.height or side.y + side.height <= region.y:
+            continue
+        if side.x <= region.x:
+            left = max(left, side.x + side.width - region.x)
+        elif side.x + side.width >= region.x + region.width:
+            right = min(right, side.x - region.x)
+    return left, right, region.height
+
+
+def _measure_position(bounds, mouse, size, ui):
+    left, right, top = bounds
+    w, h = size
+    mx, my = mouse
+    pad = 6 * ui
+    if w > right - left - 2 * pad or h > top - 2 * pad:
+        return None
+    x = mx + 14 * ui
+    if x + w > right - pad:
+        x = mx - 14 * ui - w
+    # Clear both the tool badge and the inference caption when flipping up.
+    gap = max(40., 36 * ui)
+    y = my - gap - h
+    if y < pad:
+        y = my + gap
+    x = max(left + pad, min(x, right - pad - w))
+    y = max(pad, min(y, top - pad - h))
+    # In a shallow split view, a vertical flip alone can cover the cursor.
+    if y - gap < my < y + h + gap:
+        if mx + gap + w <= right - pad:
+            x = mx + gap
+        elif mx - gap - w >= left + pad:
+            x = mx - gap - w
+        elif y - 2 * ui <= my <= y + h + 2 * ui and x <= mx <= x + w:
+            return None
+    return round(x), round(y)
+
+
+def _fit_text(text, available, width, *, tail=False):
+    if width(text) <= available:
+        return text
+    if width("…") > available:
+        return ""
+    lo, hi = 0, len(text)
+    while lo + 1 < hi:
+        mid = (lo + hi) // 2
+        sample = ("…" + text[-mid:]) if tail else (text[:mid] + "…")
+        if width(sample) <= available:
+            lo = mid
+        else:
+            hi = mid
+    return "…" + text[len(text)-lo:] if tail else text[:lo] + "…"
+
+
+def _classic_anchor(context, state, bounds):
+    if state.hover_visible and state.current_pt is not None:
+        pt = view3d_utils.location_3d_to_region_2d(context.region, context.region_data, state.current_pt)
+        if pt is not None and bounds[0] <= pt.x <= bounds[1] and 0 <= pt.y <= bounds[2]:
+            return pt.x, pt.y
+    return bounds[0], 0
+
+
+def _draw_measurement(context, state, mode):
+    classic = mode == 'CLASSIC'
+    if classic and state.typed_buffer and state.modal_active and not state.measure_cursor:
+        # Flip also uses the legacy display for modifier hints.
+        if _LAST_CURSOR_AREA_PTR != context.area.as_pointer():
+            return
+        content = state.typed_prompt, state.typed_buffer, False
+    else:
+        content = _measure_content(state, 'TYPED' if classic else mode)
+        if content is None or state.measure_cursor[0] != context.region.as_pointer():
+            return
+    title, value, editing = content
+    ui = context.preferences.system.ui_scale
+    bounds = _measure_bounds(context)
+    anchor = _classic_anchor(context, state, bounds) if classic else state.measure_cursor[1:]
+    available = bounds[1] - bounds[0] - 36 * ui
+    if available < 40 * ui:
+        return
+    font = 0
+    blf.size(font, 13 * ui)
+
+    def width(t):
+        return blf.dimensions(font, t)[0]
+
+    gap = 12 * ui
+    stacked = False
+    if width(title) + gap + width(value) > available:
+        stacked = bool(state.measure_error and bounds[2] >= 60 * ui)
+        title = _fit_text(title, available, width) if stacked else ""
+    value = _fit_text(value, available, width, tail=True)
+    prefix = width(title) + gap if title and not stacked else 0
+    w = max(width(title), prefix + width(value)) + 22 * ui
+    h = (46 if stacked else 28) * ui
+    pos = _measure_position(bounds, anchor, (w, h), ui)
+    if classic and pos and state.measure_cursor:
+        # The snap point (or corner fallback) can be far from the actual pointer.
+        mx, my = state.measure_cursor[1:]
+        margin = 36 * ui
+        if (pos[0]-margin < mx < pos[0]+w+margin and
+                pos[1]-margin < my < pos[1]+h+margin):
+            pos = _measure_position(bounds, (mx, my), (w, h), ui)
+    if pos is None:
+        return
+    x, y = pos
+    accent = (1., .77, .24, 1.) if editing else (.23, .76, 1., 1.)
+    if state.measure_error:
+        accent = (1., .38, .28, 1.)
+    shader = gpu.shader.from_builtin('UNIFORM_COLOR')
+    shader.bind()
+    def fill(a, b, c, d, color):
+        _draw_2d_tris(shader, _quad_to_tris_2d((a,b), (c,b), (c,d), (a,d)), color)
+    fill(x, y, x+w, y+h, (.013, .021, .033, .94))
+    fill(x, y, x+3*ui, y+h, accent)
+    if editing:
+        fill(x+w-8*ui, y+6*ui, x+w-7*ui, y+22*ui, accent)
+    if title:
+        blf.position(font, x+10*ui, y+h-19*ui, 0)
+        blf.color(font, .79, .84, .9, 1.)
+        blf.draw(font, title)
+    blf.position(font, x+10*ui+prefix, y+9*ui, 0)
+    blf.color(font, *accent)
+    blf.draw(font, value)
 
 
 def _draw_view3d_post_pixel():
@@ -1626,9 +1966,18 @@ def _draw_view3d_post_pixel():
         if edit_obj is not None:
             inst_count = edit_obj.data.users if edit_obj.data is not None else 1
             kind_str = f"Componente ({inst_count} inst.)" if inst_count > 1 else "Grupo Abierto"
-            banner = f"[{kind_str}] {get_context_breadcrumb()}   — Clic fuera con Selección o Esc para SALIR"
-            blf.size(0, 13.5)
-            blf.position(0, 62.0, float(region.height - 62.0), 0.0)
+            banner = f"[{kind_str}] {get_context_breadcrumb()}"
+            from .workplane import current
+            plane = current(edit_obj)
+            if plane and not OVERLAY_STATE.picking_plane:
+                banner += "   ·   Plano fijo · " + plane.label[:30] + "   [Shift W]"
+            elif not OVERLAY_STATE.modal_active:
+                banner += "   — Clic fuera con Selección o Esc para SALIR"
+            ui = context.preferences.system.ui_scale
+            left, right, top = _measure_bounds(context)
+            blf.size(0, 13.5 * ui)
+            banner = _fit_text(banner, right-left-24*ui, lambda t: blf.dimensions(0, t)[0])
+            blf.position(0, left + 12*ui, max(6*ui, top - 62*ui), 0.0)
             blf.color(0, 0.55, 0.85, 1.0, 1.0)
             blf.draw(0, banner)
 
@@ -1636,23 +1985,35 @@ def _draw_view3d_post_pixel():
             bx0, by0, bx1, by1, is_cross = OVERLAY_STATE.select_box_2d
             _draw_2d_select_box(bx0, by0, bx1, by1, is_cross)
 
+        if OVERLAY_STATE.face_feedback:
+            ui = context.preferences.system.ui_scale
+            blf.size(0, 14 * ui)
+            for i, (msg, color) in enumerate(OVERLAY_STATE.face_feedback):
+                x, y = 64 * ui, region.height - 65 - (i + 1) * 21 * ui
+                blf.position(0, x + 1., y - 1., 0.)
+                blf.color(0, .02, .03, .05, 1.)
+                blf.draw(0, msg)
+                blf.position(0, x, y, 0.)
+                blf.color(0, *color)
+                blf.draw(0, msg)
+
         for w_pt, m_shape, m_col, m_rad in OVERLAY_STATE.extra_2d_markers:
             m2d = view3d_utils.location_3d_to_region_2d(region, rv3d, w_pt)
             if m2d is not None:
                 _draw_2d_marker(m2d.x, m2d.y, m_shape, m_col, radius=m_rad)
+
+        if OVERLAY_STATE.cleanup_feedback:
+            _draw_cleanup_report(region, OVERLAY_STATE.cleanup_feedback, context.preferences.system.ui_scale)
 
         for sx, sy, s_shape, s_col, s_rad in OVERLAY_STATE.extra_screen_markers:
             _draw_2d_marker(sx, sy, s_shape, s_col, radius=s_rad)
 
         # Respaldo de icono de cursor cuando corre un operador rápido (G/R/S/Shift+D) fuera de la barra T
         _draw_tool_cursor_icon_fallback(context, region)
+        mode = getattr(getattr(context.scene, "sketch_snaps", None), "measure_display", "LIVE")
+        _draw_measurement(context, OVERLAY_STATE, mode)
 
         if not OVERLAY_STATE.hover_visible or OVERLAY_STATE.current_pt is None:
-            if OVERLAY_STATE.typed_buffer:
-                blf.size(0, 14.0)
-                blf.position(0, 62.0, 42.0, 0.0)
-                blf.color(0, 1.0, 0.92, 0.40, 1.0)
-                blf.draw(0, f"{OVERLAY_STATE.typed_prompt}: {OVERLAY_STATE.typed_buffer}_")
             return
 
         if OVERLAY_STATE.start_pt is not None:
@@ -1677,6 +2038,8 @@ def _draw_view3d_post_pixel():
         kind = OVERLAY_STATE.snap_kind
         if kind in ("ENDPOINT", "ORIGIN", "CENTER"):
             _draw_2d_marker(p2d.x, p2d.y, "CIRCLE", SNAP_COLORS[kind], radius=6.5)
+        elif kind == "PLANE":
+            _draw_2d_marker(p2d.x, p2d.y, "CROSS", (.21,.88,1.,1.), radius=6.)
         elif kind in ("MIDPOINT", "ON_FACE", "FROM_POINT"):
             _draw_2d_marker(p2d.x, p2d.y, "DIAMOND", SNAP_COLORS[kind], radius=6.5)
         elif kind in ("ON_EDGE", "ON_GUIDE", "PERPENDICULAR", "EXTENSION"):
@@ -1685,22 +2048,30 @@ def _draw_view3d_post_pixel():
             _draw_2d_marker(p2d.x, p2d.y, "CROSS", SNAP_COLORS[kind], radius=7.0)
 
         texts = []
-        if OVERLAY_STATE.label:
+        # Rotation and tape already include the value in their inference label.
+        duplicate = (mode == 'LIVE' and OVERLAY_STATE.label and OVERLAY_STATE.measurement[0] in {"Ángulo", "Distancia"}
+                     and ("°" in OVERLAY_STATE.label or "(+" in OVERLAY_STATE.label
+                          or "(Medir)" in OVERLAY_STATE.label))
+        if OVERLAY_STATE.label and not duplicate:
             texts.append((OVERLAY_STATE.label, SNAP_COLORS.get(kind, (0.95, 0.95, 0.95, 0.95))))
-        if OVERLAY_STATE.typed_buffer:
-            texts.append((
-                f"{OVERLAY_STATE.typed_prompt}: {OVERLAY_STATE.typed_buffer}_",
-                (1.0, 0.92, 0.40, 1.0),
-            ))
+        if texts:
+            ui = context.preferences.system.ui_scale
+            left, right, top = _measure_bounds(context)
+            blf.size(0, 13 * ui)
+            y = min(top-16*ui, max(18*ui*len(texts), p2d.y + 14*ui))
+            def width(t):
+                return blf.dimensions(0, t)[0]
 
-        font_id = 0
-        blf.size(font_id, 13.0)
-        y_offset = 14.0
-        for txt, col in texts:
-            blf.position(font_id, p2d.x + 14.0, p2d.y + y_offset, 0.0)
-            blf.color(font_id, col[0], col[1], col[2], 1.0)
-            blf.draw(font_id, txt)
-            y_offset -= 18.0
+            for txt, col in texts:
+                txt = _fit_text(txt, right-left-12*ui, width)
+                w = width(txt)
+                x = p2d.x + 14*ui
+                if x + w > right - 6*ui:
+                    x = p2d.x - w - 14*ui
+                blf.position(0, max(left+6*ui, min(x, right-w-6*ui)), y, 0.)
+                blf.color(0, *col[:3], 1.)
+                blf.draw(0, txt)
+                y -= 18*ui
     finally:
         gpu.state.blend_set('NONE')
 

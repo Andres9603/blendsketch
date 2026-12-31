@@ -726,7 +726,7 @@ fn point_param_on_segment(p: DVec3, a: DVec3, b: DVec3, eps: f64) -> Option<f64>
 }
 
 /// Calcula los puntos más cercanos entre dos segmentos 3D no paralelos; si dist <= eps, intersectan
-fn segment_segment_intersection(
+pub(crate) fn segment_segment_intersection(
     p1: DVec3,
     p2: DVec3,
     p3: DVec3,

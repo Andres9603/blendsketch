@@ -49,6 +49,7 @@ class SKETCH_OT_divide_edge(bpy.types.Operator):
         OVERLAY_STATE.start_pt = None
         OVERLAY_STATE.current_pt = None
         OVERLAY_STATE.typed_prompt = "Segmentos"
+        OVERLAY_STATE.measurement = ("Segmentos", str(self.segments))
         OVERLAY_STATE.typed_buffer = self.typed_buffer
         OVERLAY_STATE.extra_3d_batches = [([self.p1_w, self.p2_w], (1.0, 0.25, 0.20, 0.96), 3.4)]
         OVERLAY_STATE.extra_2d_markers = markers
@@ -126,12 +127,15 @@ class SKETCH_OT_divide_edge(bpy.types.Operator):
 
         OVERLAY_STATE.clear()
         OVERLAY_STATE.modal_active = True
+        OVERLAY_STATE.track_measurement(context, event)
         self._refresh_preview(context)
         context.window_manager.modal_handler_add(self)
         context.area.tag_redraw()
         return {'RUNNING_MODAL'}
 
     def modal(self, context, event):
+        if event.type == 'MOUSEMOVE':
+            OVERLAY_STATE.track_measurement(context, event)
         if context.area is not None:
             context.area.tag_redraw()
         if event.type in NAVIGATION_EVENTS or (event.alt and event.type == 'Z'):
@@ -390,9 +394,19 @@ class VIEW3D_MT_blendsketch_context(bpy.types.Menu):
             or bool(_SKETCH_CLIPBOARD.get("group_snapshots"))
         )
 
+        if edit_obj is not None:
+            layout.operator("sketch_mode.recalculate_normals", icon='NORMALS_FACE')
+            clean_row = layout.row()
+            clean_row.operator_context = 'INVOKE_REGION_WIN'
+            clean_row.operator("sketch_mode.clean_up", icon='BRUSH_DATA')
+        if sel_e:
+            layout.operator("sketch_mode.bevel_edges", icon='MOD_BEVEL')
         if sel_e == 1:
             layout.operator("sketch_mode.divide_edge", text="Dividir Arista (Divide)...", icon='MOD_MULTIRES')
         if sel_e >= 2:
+            face_row = layout.row()
+            face_row.operator_context = 'INVOKE_REGION_WIN'
+            face_row.operator("sketch_mode.make_faces", icon='FACESEL')
             op_w = layout.operator("sketch_mode.curve_action", text="Soldar Aristas en Curva (Weld Edges)", icon='IPO_BEZIER')
             op_w.action = 'WELD'
         if sel_e >= 1:
@@ -463,7 +477,7 @@ class VIEW3D_MT_blendsketch_context(bpy.types.Menu):
             layout.operator_context = 'INVOKE_DEFAULT'
             layout.operator(
                 "sketch_mode.flip_planes",
-                text="Planos de Simetría 3D Interactivo (Shift+F / Ctrl Copia)",
+                text="Planos de Simetría 3D Interactivo (Shift+M / Ctrl Copia)",
                 icon='AXIS_TOP',
             )
             layout.operator_context = prev_ctx

@@ -25,6 +25,7 @@ from .input import (
     DIGIT_KEY_MAP,
     NAVIGATION_EVENTS,
     _axis_code_from_key_event,
+    drawing_length,
     parse_vcb_angle_or_slope_rad,
     parse_vcb_length_meters,
     vcb_length_char_from_event,
@@ -64,10 +65,22 @@ class SKETCH_OT_tape_measure(bpy.types.Operator):
     """Cinta Métrica CAD: arrastra desde una arista para crear una Línea Guía paralela infinita, o desde un vértice para crear un Punto Guía"""
 
     bl_idname = "sketch_mode.tape_measure"
-    bl_label = "Sketch Tape Measure"
+    bl_label = "Tape Measure"
     bl_options = {'REGISTER', 'UNDO'}
 
     def _refresh(self, context, mx: float, my: float):
+        OVERLAY_STATE.measure_error = ""
+        OVERLAY_STATE.typed_buffer = self.typed_buffer
+        exact = drawing_length(self.typed_buffer)
+        if self.typed_buffer and not exact:
+            OVERLAY_STATE.measure_error = "Revisa la distancia"
+            OVERLAY_STATE.extra_3d_batches = []
+            OVERLAY_STATE.current_pt = None
+            return
+        if self.awaiting_resize:
+            OVERLAY_STATE.measurement = ("Reescalar", f"{self.measured_span:.4f} m")
+            context.area.header_text_set(f"Medido {self.measured_span:.4f} m · Nueva medida {self.typed_buffer}_ · Enter para reescalar · Esc o clic para salir")
+            return
         eff_ax = self.locked_axis if self.locked_axis != 0 else self.shift_locked_axis
 
         if self.from_edge:
@@ -83,11 +96,17 @@ class SKETCH_OT_tape_measure(bpy.types.Operator):
                 pt = intersect_ray_plane(context, mx, my, self.start_pt, self.support_normal)
 
             if pt is None:
+                OVERLAY_STATE.measure_error = "Marca la dirección"
                 return
 
             # Vector perpendicular exacto desde la recta de la arista hacia `pt`
             rel = pt - self.edge_a
             perp_vec = rel - self.edge_dir * rel.dot(self.edge_dir)
+            if exact and self.create_guide:
+                if perp_vec.length <= 1e-7:
+                    OVERLAY_STATE.measure_error = "Marca la dirección"
+                    return
+                perp_vec = perp_vec.normalized()*exact
             self.perp_vec = perp_vec
             self.current_dist = perp_vec.length
             foot_on_edge = self.start_pt - self.edge_dir * 0.0
@@ -126,6 +145,18 @@ class SKETCH_OT_tape_measure(bpy.types.Operator):
                 typed_buffer=self.typed_buffer,
                 typed_prompt="Distancia Guía (m)",
             )
+            if pt is None:
+                OVERLAY_STATE.measure_error = "Marca la dirección"
+                return
+            if exact and self.create_guide:
+                direction = pt-self.start_pt
+                if direction.length <= 1e-7:
+                    OVERLAY_STATE.measure_error = "Marca la dirección"
+                    return
+                pt = self.start_pt+direction.normalized()*exact
+                OVERLAY_STATE.current_pt = pt
+                OVERLAY_STATE.snap_kind = "NONE"
+                OVERLAY_STATE.has_guide_pt = OVERLAY_STATE.has_guide_pt2 = False
             if pt is not None:
                 self.current_pt = pt
             self.current_dist = (self.current_pt - self.start_pt).length
@@ -134,13 +165,16 @@ class SKETCH_OT_tape_measure(bpy.types.Operator):
 
         if context.area is not None:
             g_mode = "CREAR GUÍA" if self.create_guide else "SOLO MEDIR"
-            d_txt = f"{self.typed_buffer}_ m" if self.typed_buffer else f"{self.current_dist:.4f} m"
+            OVERLAY_STATE.measurement = ("Distancia", f"{self.current_dist:.4f} m")
+            d_txt = f"{self.typed_buffer}_" if self.typed_buffer else f"{self.current_dist:.4f} m"
             context.area.header_text_set(
                 f"Cinta Métrica [{g_mode}] | Distancia: {d_txt} | "
                 f"[X/Y/Z]: Eje/Plano | [Ctrl]: Alternar Guía/Medir | [Medida+Enter]"
             )
 
     def _commit_guide(self, context, exact_dist: float | None = None) -> bool:
+        if OVERLAY_STATE.measure_error:
+            return False
         if not self.create_guide:
             return True
 
@@ -195,6 +229,7 @@ class SKETCH_OT_tape_measure(bpy.types.Operator):
         self.locked_axis = 0
         self.shift_locked_axis = 0
         self.last_snap = pre_snap
+        self.awaiting_resize = False
         self.typed_buffer = ""
         self.current_dist = 0.0
         self.perp_vec = Vector((1.0, 0.0, 0.0))
@@ -220,12 +255,15 @@ class SKETCH_OT_tape_measure(bpy.types.Operator):
 
         OVERLAY_STATE.clear()
         OVERLAY_STATE.modal_active = True
+        OVERLAY_STATE.track_measurement(context, event)
         self._refresh(context, *self.last_mouse)
         context.window_manager.modal_handler_add(self)
         context.area.tag_redraw()
         return {'RUNNING_MODAL'}
 
     def modal(self, context, event):
+        if event.type == 'MOUSEMOVE':
+            OVERLAY_STATE.track_measurement(context, event)
         if context.area is not None:
             context.area.tag_redraw()
         if event.type in NAVIGATION_EVENTS or (event.alt and event.type == 'Z'):
@@ -263,28 +301,20 @@ class SKETCH_OT_tape_measure(bpy.types.Operator):
         if tape_ch is not None:
             self.typed_buffer += tape_ch
             OVERLAY_STATE.typed_buffer = self.typed_buffer
-            if getattr(self, "awaiting_resize", False):
-                if context.area is not None:
-                    context.area.header_text_set(
-                        f"Redimensionar Grupo con Cinta Métrica | Medido: {self.measured_span:.4f} m -> "
-                        f"Nueva medida: {self.typed_buffer}_ | [Enter]: Reescalar Grupo | [Esc/Clic]: Terminar sin escalar"
-                    )
-            else:
-                self._refresh(context, *self.last_mouse)
+            self._refresh(context,*self.last_mouse)
             return {'RUNNING_MODAL'}
 
         if event.value == 'PRESS' and event.type == 'BACK_SPACE':
             if self.typed_buffer:
                 self.typed_buffer = self.typed_buffer[:-1]
                 OVERLAY_STATE.typed_buffer = self.typed_buffer
+                self._refresh(context,*self.last_mouse)
             return {'RUNNING_MODAL'}
 
         if event.value == 'PRESS' and event.type in {'RET', 'NUMPAD_ENTER'}:
             if self.typed_buffer:
-                d_val = parse_vcb_length_meters(self.typed_buffer)
-                if d_val is None or d_val <= 1e-6:
-                    self.typed_buffer = ""
-                    OVERLAY_STATE.typed_buffer = ""
+                d_val = drawing_length(self.typed_buffer)
+                if d_val is None or OVERLAY_STATE.measure_error:
                     return {'RUNNING_MODAL'}
 
                 # Modo Redimensionado Proporcional (tras medir 2 puntos o en modo Solo Medir `Ctrl`!)
@@ -319,38 +349,26 @@ class SKETCH_OT_tape_measure(bpy.types.Operator):
             self._refresh(context, *self.last_mouse)
             return {'RUNNING_MODAL'}
 
-        if event.type == 'LEFTMOUSE' and event.value == 'RELEASE':
-            if getattr(self, "awaiting_resize", False):
-                return {'RUNNING_MODAL'}
-            drag_px = math.hypot(event.mouse_region_x - self.press_mouse[0], event.mouse_region_y - self.press_mouse[1])
-            if drag_px >= 10.0 and self._commit_guide(context):
-                if not self.from_edge and self.current_dist > 1e-5 and (get_editing_context_object(context) is not None or is_sketch_group(context.active_object)):
-                    self.awaiting_resize = True
-                    self.measured_span = float(self.current_dist)
-                    self.typed_buffer = ""
-                    OVERLAY_STATE.typed_prompt = "Nueva Medida (Reescalar)"
-                    OVERLAY_STATE.typed_buffer = ""
-                    if context.area is not None:
-                        context.area.header_text_set(
-                            f"Medido: {self.measured_span:.4f} m | Escribe medida real (ej. 3.5m o 350cm) + [Enter] para Redimensionar Grupo, o [Clic/Esc] para salir"
-                        )
+        if event.type == 'LEFTMOUSE' and event.value in {'PRESS','RELEASE'}:
+            if event.value == 'RELEASE':
+                if self.awaiting_resize or math.hypot(event.mouse_region_x-self.press_mouse[0],event.mouse_region_y-self.press_mouse[1]) < 10.:
                     return {'RUNNING_MODAL'}
+            if self.awaiting_resize:
                 self._cleanup(context)
                 return {'FINISHED'}
-            return {'RUNNING_MODAL'}
-
-        if event.type == 'LEFTMOUSE' and event.value == 'PRESS':
-            if getattr(self, "awaiting_resize", False):
-                self._cleanup(context)
-                return {'FINISHED'}
-            self.last_mouse = (float(event.mouse_region_x), float(event.mouse_region_y))
-            self._refresh(context, *self.last_mouse)
+            self.last_mouse = (float(event.mouse_region_x),float(event.mouse_region_y))
+            self.press_mouse = self.last_mouse
+            self._refresh(context,*self.last_mouse)
             if self._commit_guide(context):
+                if self.typed_buffer and self.create_guide:
+                    self._cleanup(context)
+                    return {'FINISHED'}
                 if not self.from_edge and self.current_dist > 1e-5 and (get_editing_context_object(context) is not None or is_sketch_group(context.active_object)):
                     self.awaiting_resize = True
                     self.measured_span = float(self.current_dist)
                     self.typed_buffer = ""
                     OVERLAY_STATE.typed_prompt = "Nueva Medida (Reescalar)"
+                    OVERLAY_STATE.measurement = ("Reescalar", f"{self.measured_span:.4f} m")
                     OVERLAY_STATE.typed_buffer = ""
                     if context.area is not None:
                         context.area.header_text_set(
@@ -646,7 +664,7 @@ class SKETCH_OT_set_axes(bpy.types.Operator):
 
 
 class SKETCH_OT_protractor_guide(bpy.types.Operator):
-    """Transportador Constructivo (Sketch Protractor): crea Líneas Guía infinitas con ángulo exacto (`30°`) o pendiente (`1:12`, `25%`)"""
+    """Transportador Constructivo (Protractor): crea Líneas Guía infinitas con ángulo exacto (`30°`) o pendiente (`1:12`, `25%`)"""
 
     bl_idname = "sketch_mode.protractor_guide"
     bl_label = "Transportador de Guías (Protractor)"
@@ -770,14 +788,20 @@ class SKETCH_OT_protractor_guide(bpy.types.Operator):
                     ang = math.radians(n15)
             self.current_angle_rad = ang
 
+        OVERLAY_STATE.measure_error = ""
         eff_ang = self.current_angle_rad
         if self.typed_buffer:
             parsed_a = parse_vcb_angle_or_slope_rad(self.typed_buffer)
+            if parsed_a is None:
+                OVERLAY_STATE.measure_error = "Revisa el ángulo o la pendiente"
+                OVERLAY_STATE.extra_3d_batches = []
+                return
             if parsed_a is not None:
                 if not self.typed_buffer.startswith('-') and self.current_angle_rad < 0.0:
                     parsed_a = -abs(parsed_a)
                 eff_ang = parsed_a
 
+        self.effective_angle = eff_ang
         batches = build_protractor_3d_batches(
             self.center_pt,
             self.axis_world,
@@ -797,6 +821,7 @@ class SKETCH_OT_protractor_guide(bpy.types.Operator):
         OVERLAY_STATE.snap_kind = "ON_GUIDE"
         OVERLAY_STATE.label = f"{math.degrees(eff_ang):.1f}° (+Guía)"
         OVERLAY_STATE.typed_prompt = "Ángulo (°) / Pendiente (1:12)"
+        OVERLAY_STATE.measurement = ("Ángulo", f"{math.degrees(eff_ang):.2f}°")
         OVERLAY_STATE.typed_buffer = self.typed_buffer
         OVERLAY_STATE.extra_3d_batches = batches
         if context.area is not None:
@@ -822,6 +847,7 @@ class SKETCH_OT_protractor_guide(bpy.types.Operator):
 
         OVERLAY_STATE.clear()
         OVERLAY_STATE.modal_active = True
+        OVERLAY_STATE.track_measurement(context, event)
         self._refresh(context, mx, my)
         if event.type == 'LEFTMOUSE':
             self.step = 1
@@ -833,6 +859,8 @@ class SKETCH_OT_protractor_guide(bpy.types.Operator):
         return {'RUNNING_MODAL'}
 
     def modal(self, context, event):
+        if event.type == 'MOUSEMOVE':
+            OVERLAY_STATE.track_measurement(context, event)
         if context.area is not None:
             context.area.tag_redraw()
         if event.type in NAVIGATION_EVENTS or (event.alt and event.type == 'Z'):
@@ -847,7 +875,10 @@ class SKETCH_OT_protractor_guide(bpy.types.Operator):
 
         if self.step == 2 and event.value == 'PRESS':
             ch = None
-            if event.type == 'SEMI_COLON' and event.shift:
+            uni = getattr(event,"unicode","")
+            if uni in (':','%','°'):
+                ch = uni
+            elif event.type == 'SEMI_COLON' and event.shift:
                 ch = ':'
             elif event.type == 'FIVE' and event.shift:
                 ch = '%'
@@ -865,15 +896,10 @@ class SKETCH_OT_protractor_guide(bpy.types.Operator):
                 OVERLAY_STATE.typed_buffer = self.typed_buffer
                 self._refresh(context, *self.last_mouse)
                 return {'RUNNING_MODAL'}
-            if event.type in {'RET', 'NUMPAD_ENTER'} and self.typed_buffer:
-                ang_r = parse_vcb_angle_or_slope_rad(self.typed_buffer)
-                if ang_r is not None:
-                    if not self.typed_buffer.startswith('-') and self.current_angle_rad < 0.0:
-                        ang_r = -abs(ang_r)
-                    if self._commit_guide_angle(context, ang_r):
-                        self._cleanup(context)
-                        return {'FINISHED'}
-                self.typed_buffer = ""
+            if event.type in {'RET','NUMPAD_ENTER'}:
+                if not OVERLAY_STATE.measure_error and self._commit_guide_angle(context,self.effective_angle):
+                    self._cleanup(context)
+                    return {'FINISHED'}
                 return {'RUNNING_MODAL'}
 
         if event.type == 'MOUSEMOVE':
@@ -892,7 +918,7 @@ class SKETCH_OT_protractor_guide(bpy.types.Operator):
                 self.step = 2
                 self._refresh(context, *self.last_mouse)
                 return {'RUNNING_MODAL'}
-            if self._commit_guide_angle(context, self.current_angle_rad):
+            if not OVERLAY_STATE.measure_error and self._commit_guide_angle(context,self.effective_angle):
                 self._cleanup(context)
                 return {'FINISHED'}
             return {'RUNNING_MODAL'}

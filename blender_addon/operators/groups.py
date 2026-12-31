@@ -91,6 +91,18 @@ class SKETCH_OT_enter_selected_group(bpy.types.Operator):
     bl_label = "Editar Grupo Seleccionado"
     bl_options = {'REGISTER', 'UNDO'}
 
+    def invoke(self, context, event):
+        if event.type in {'RET', 'NUMPAD_ENTER'}:
+            from ..viewport_overlay import OVERLAY_STATE
+            obj = context.active_object
+            if (context.mode != 'OBJECT' or getattr(context.area, "type", None) != 'VIEW_3D'
+                    or getattr(context.region, "type", None) != 'WINDOW' or OVERLAY_STATE.modal_active
+                    or not is_sketch_group(obj) or not obj.select_get() or not obj.visible_get()
+                    or not obj.is_editable or is_sketch_group_locked(obj)
+                    or resolve_selectable_child_group(obj, get_editing_context_object(context)) != obj):
+                return {'PASS_THROUGH'}
+        return self.execute(context)
+
     def execute(self, context):
         obj = context.active_object
         if not is_sketch_group(obj):
@@ -100,7 +112,9 @@ class SKETCH_OT_enter_selected_group(bpy.types.Operator):
             exit_sketch_context(context)
             self.report({'INFO'}, f"Saliste de '{obj.name}'")
         else:
-            enter_sketch_context(context, obj)
+            if not enter_sketch_context(context, obj):
+                self.report({'WARNING'}, "No se puede editar el grupo bloqueado")
+                return {'CANCELLED'}
             self.report({'INFO'}, f"Editando '{obj.name}' (pulsa Esc o Doble Clic fuera para salir)")
         return {'FINISHED'}
 
@@ -295,7 +309,7 @@ class SKETCH_OT_make_group(bpy.types.Operator):
         scope_msg = f"dentro de '{parent_edit.name}'" if parent_edit is not None else "en Escena Raíz"
         self.report(
             {'INFO'},
-            f"Creado '{grp_obj.name}' {scope_msg}. Doble clic con Sketch Select para editarlo",
+            f"Creado '{grp_obj.name}' {scope_msg}. Doble clic con Select para editarlo",
         )
         return {'FINISHED'}
 
@@ -356,7 +370,7 @@ class SKETCH_OT_make_group(bpy.types.Operator):
             if is_sketch_group(o) and o != parent_edit and o.parent == parent_edit
         ]
 
-        # 1. Prioridad máxima: caras/aristas seleccionadas con Sketch Select (+ subgrupos seleccionados del mismo nivel)
+        # 1. Prioridad máxima: caras/aristas seleccionadas con Select (+ subgrupos seleccionados del mismo nivel)
         candidates = ([parent_edit] if parent_edit is not None else []) if self.only_selection else _find_editable_sketch_targets(context)
         for cand in candidates:
             cid = ensure_sketch_context(cand)
@@ -382,7 +396,7 @@ class SKETCH_OT_make_group(bpy.types.Operator):
         if src_obj is None:
             if len(sel_child_groups) == 1:
                 return self._group_child_groups_only(context, sel_child_groups)
-            self.report({'WARNING'}, "Selecciona caras o grupos con Sketch Select antes de agrupar")
+            self.report({'WARNING'}, "Selecciona caras o grupos con Select antes de agrupar")
             return {'CANCELLED'}
 
         src_ctx = ensure_sketch_context(src_obj)
@@ -399,7 +413,7 @@ class SKETCH_OT_make_group(bpy.types.Operator):
             if not fids:
                 if len(sel_child_groups) == 1:
                     return self._group_child_groups_only(context, sel_child_groups)
-                self.report({'WARNING'}, "Selecciona caras/aristas con Sketch Select para agruparlas")
+                self.report({'WARNING'}, "Selecciona caras/aristas con Select para agruparlas")
                 return {'CANCELLED'}
             seed_face_id = int(fids[-1])
 

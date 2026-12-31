@@ -1,0 +1,23 @@
+# Prompt de continuidad de BlendSketch · v1.10.14
+
+Copia el bloque en una conversación nueva con acceso al proyecto. Si cambias de PC, entrega también el ZIP de proyecto y usa la raíz extraída.
+
+```text
+Continúa el desarrollo de BlendSketch en español. La versión de partida es v1.10.14, L1 completada. En este equipo está en D:\workspace\BlendSketch-1.10.14. Si trabajas con BlendSketch-1.10.14-proyecto.zip, extrae el proyecto y usa la carpeta que contiene build.ps1, rust_core, blender_addon, tests y agents. El ZIP sketch_mode_core-1.10.14.zip es solo el instalador.
+
+Lee primero agents/agents.md, el comienzo de agents/progress.md, agents/next_steps.md y las secciones 8 y 9 de agents/render_engine_spec.md. Verifica la versión en blender_addon/blender_manifest.toml. Conserva los cambios locales y deja la base intacta. Haz la siguiente versión en una carpeta nueva. Antes de editar, comprueba si el usuario ha cambiado la prioridad.
+
+K13 (v1.10.13) resolvió la incidencia independiente de Shift+A ("arco" → arc_3pt_tool en 1160 × 610 con BS_QA_UI_SCALE=1.5), confirmada como bug del ui_searchbox nativo de Blender 5.2 al recortarse sobre el cursor (afecta también al Shift+A nativo de Blender), más desbordamiento vertical de VIEW3D_MT_sketch_add y duplicados de Recientes. Se añadió blender_addon/add_menu.py (menú modal temático de Blender en 2 columnas con búsqueda ES/EN sin tildes, sin duplicados y foco inmune al cursor estático, activado por SKETCH_OT_choose_drawing(interactive=True)) y se compactó VIEW3D_MT_sketch_add a 2 columnas conservando exactas 98 clases, 28 herramientas, etiquetas, orden y atajos, sin tocar viewport_overlay.py, materials.py, tools_toolbar.py ni rust_core/. Reproduce con python tests/run_viewport_qa.py --add-menu (y --draw). También se completaron las 4 variantes J6/R de tests/viewport_sections.py (default, --reverse-names, --unique, --cad-only) con Sketch-Engine 0.5.16 (0b3c2bf6...) y --mouse.
+
+Conserva las mejoras de K12 (precisión de Scale por dimensión, measure_world_spans, pullback lineal linear_local, política híbrida en grupos cerrados con cizalla y etiquetas explícitas), Escala sin unidad, Scale 0, espejo (-1), pivote central, el filtro de Rectángulo (B) de K11 (6 px por defecto, Ctrl temporal, Shift cuadrado), Ctrl copia, Alt instancia, Bevel con rueda, materiales PBR, edición de geometría oculta y Texto nativo de Blender. No reutilices un sketch_core.pyd de otra versión.
+
+L1 ya está hecha. Mantén las 28 etiquetas cortas, mapas privados, Enter y Enter numérico, el filtro de primitivas limitado al grupo y los atajos documentados en README. Probar con python tests/run_viewport_qa.py --workspace y --mouse.
+
+Continúa con L2 en la carpeta nueva BlendSketch-1.10.15. Corrige la inversión del Offset múltiple hacia dentro. Deja HARD los dos límites exteriores del Bevel y SOFT las aristas intermedias. Tras el clic en Bevel, escribir ancho, pulsar Tab para introducir segmentos a mano y Shift+Tab para volver al ancho. Conservar ambos valores al alternar, arrastre, rueda, sufijo 8s, vista previa, Enter, Esc, F9 y Deshacer. Verifica el caso 2cm → Tab → 6 → Shift+Tab → 3cm → Enter. Hacer los vértices discretos y ocultar los puntos tras las caras en sólido hasta activar Alt+Z. Los criterios completos están en agents/next_steps.md.
+
+Después siguen L3 (Guías/Cortes dentro del grupo + bloqueo de ejes en Cortes + Cotas negras `SketchMeasure` en Outliner), L4 (Círculo 2 puntos sin Polygon, Rectángulo con `Ctrl` desde centro, `Select` Spray/Lasso, `Alt` instancia en Mirror), L5 (conversión `Blender ↔ BlendSketch` y desactivación limpia irreversible sin wireframe/reversión) y L6 (`Rotate` SketchUp corregido + `G`/`G+G`, `R`/`R+R` Trackball, `S` estilo Blender + punto base `B` con referencia en 3 puntos). Los pendientes anteriores (QA manual teclado latinoamericano, repetición de `tests/phase3_integration.py` con el ZIP `37f2f359...` y Blender 4.2) quedan conservados para después de Fase L.
+
+Usa Blender 5.2 en perfiles temporales, en la segunda pantalla cuando sea posible. No instales en el perfil habitual. Mantén Sketch-Engine separado y no inspecciones ni modifiques Sketch-Engine-Dev-Modificado. No publiques en GitHub sin petición.
+
+Ejecuta build.ps1, tests/check*_offline.py y las pruebas de viewport aplicables. Entrega en dist el instalador validado y el proyecto completo con fuentes, pruebas, documentación e instalador, excluyendo target, cachés y perfiles. Actualiza README.md, agents/agents.md, agents/progress.md, agents/next_steps.md y este prompt. Separa resultados comprobados, límites y trabajo pendiente. Indica al usuario qué puede probar directamente en Blender.
+```

@@ -24,16 +24,19 @@ def main():
         assert len(cls_names) == len(set(cls_names)), f"Clases duplicadas en {fname}: {cls_names}"
         assert len(fn_names) == len(set(fn_names)), f"Funciones duplicadas en {fname}: {fn_names}"
 
-    print("=== [TEST 1] Registro v1.6.0 (22 herramientas + 80 clases + iconos de cursor completos) ===")
+    print("=== [TEST 1] Registro v1.6.0 (28 herramientas + 98 clases + iconos de cursor completos) ===")
     blender_addon.register()
-    assert len(blender_addon.TOOLS) == 22, f"Esperaba 22 herramientas, obtuvo {len(blender_addon.TOOLS)}"
-    assert len(blender_addon.CLASSES) == 80, f"Esperaba 80 clases, obtuvo {len(blender_addon.CLASSES)}"
+    assert len(blender_addon.TOOLS) == 28, f"Esperaba 28 herramientas, obtuvo {len(blender_addon.TOOLS)}"
+    assert len(blender_addon.CLASSES) == 98, f"Esperaba 98 clases, obtuvo {len(blender_addon.CLASSES)}"
 
     t_cls = ToolSelectPanelHelper._tool_class_from_space_type('VIEW_3D')
     obj_tools = t_cls._tools['OBJECT']
     top_ids = [it.idname for it in obj_tools if isinstance(it, ToolDef)]
     for expected_top in ("sketch_mode.paint_tool", "sketch_mode.dimension_tool", "sketch_mode.section_tool", "sketch_mode.flip_tool"):
         assert expected_top in top_ids, f"Falta {expected_top} en nivel superior de barra T"
+    cad = [name for name in top_ids if name.startswith("sketch_mode.")]
+    assert cad.index("sketch_mode.bevel_tool") == cad.index("sketch_mode.offset_tool") + 1
+    assert cad[-1] == "sketch_mode.paint_tool"
     for tool_cls, _kw in blender_addon.TOOLS:
         assert tool_cls.bl_idname in viewport_overlay.TOOL_ID_TO_CURSOR_KEY
 

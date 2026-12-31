@@ -29,7 +29,8 @@ class SKETCH_OT_text_3d(EditOnly, bpy.types.Operator):
     """Crear un subgrupo CAD en el cursor 3D, con los ejes locales del grupo abierto"""
     bl_idname = "sketch_mode.text_3d"
     bl_label = "Texto 3D"
-    bl_options = {'REGISTER', 'UNDO'}
+    # Retener la API de scripts anteriores sin exponer otra herramienta de texto.
+    bl_options = {'INTERNAL', 'UNDO'}
 
     text: bpy.props.StringProperty(name="Texto", default="Acceso", maxlen=64)
     height: bpy.props.FloatProperty(name="Altura local (m)", min=.005, default=.20, precision=4)
@@ -155,7 +156,6 @@ class SKETCH_OT_leader(EditOnly, bpy.types.Operator):
 def draw_annotations(box, context, group):
     settings = context.scene.sketch_snaps
     row = box.row(align=True)
-    row.operator("sketch_mode.text_3d", icon='FONT_DATA')
     row.prop(settings, "show_leaders", text="Etiquetas", toggle=True)
     row = box.row(align=True)
     row.prop(settings, "leader_text", text="")

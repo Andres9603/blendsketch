@@ -37,6 +37,8 @@ _NORMALIZING_SELECTION: bool = False
 # Seguimiento ligero de Planos de Corte (`SketchSectionPlane`) para actualizar el recorte en vivo al moverlos
 _REFRESHING_SECTIONS: bool = False
 _SECTION_CLIPS_BY_MESH: dict[int, list] = {}
+_SECTION_CONFLICTS: dict[int, str] = {}
+_SECTIONS_NEED_RESTORE = True
 
 # Presets arquitectónicos listos para usar con `Paint Bucket`:
 # `(id_interno, nombre_visible, rgba_base, roughness, metallic)`
@@ -268,6 +270,62 @@ def get_local_clip_planes_for_object(obj, planes=None) -> list[tuple[list[float]
     return local_planes
 
 
+def _clip_key(clips):
+    # A plane can slide along its tangent without changing the retained half-space.
+    # Compare equations, not the position of the handle or the order of the planes.
+    return tuple(sorted(set(
+        (*normal, sum(x * n for x, n in zip(point, normal)))
+        for point, normal in clips
+    )))
+
+
+def _choose_section_source(candidates, edit):
+    """A linked Mesh has one export. Choose independently of names or scene order."""
+    if len(candidates) == 1:
+        obj, clips = candidates[0]
+        return obj, clips, False
+    ranked = []
+    for obj, clips in candidates:
+        key = _clip_key(clips)
+        priority = (obj == edit, is_descendant_of(obj, edit), len(key), key)
+        ranked.append((priority, obj, clips))
+    priority, obj, clips = max(ranked, key=lambda item: item[0])
+    conflict = any(item[0][-1] != priority[-1] for item in ranked)
+    return obj, clips, conflict
+
+
+def _resolve_section_export(candidates, edit):
+    source, clips, conflict = _choose_section_source(candidates, edit)
+    key = source.data.as_pointer()
+    if conflict:
+        _SECTION_CONFLICTS[key] = source.name
+    else:
+        _SECTION_CONFLICTS.pop(key, None)
+    return source, clips
+
+
+def section_conflict_source(obj):
+    if is_sketch_object(obj) and obj.data.users > 1:
+        return _SECTION_CONFLICTS.get(obj.data.as_pointer())
+    return None
+
+
+def displayed_clip_planes(obj):
+    """Return the actual mesh export for overlays. DXF still uses object scope."""
+    return _SECTION_CLIPS_BY_MESH.get(obj.data.as_pointer(), [])
+
+
+def _section_clips_for_sync(obj):
+    planes = _active_section_planes()
+    if not planes or obj.data.users <= 1:
+        _SECTION_CONFLICTS.pop(obj.data.as_pointer(), None)
+        return get_local_clip_planes_for_object(obj, planes)
+    candidates = [(obj, get_local_clip_planes_for_object(obj, planes))]
+    candidates.extend((peer, get_local_clip_planes_for_object(peer, planes))
+                      for peer in bpy.data.objects if peer != obj and peer.data == obj.data)
+    return _resolve_section_export(candidates, get_editing_context_object())[1]
+
+
 def is_sketch_object(obj) -> bool:
     if obj is None or obj.type != 'MESH':
         return False
@@ -383,12 +441,17 @@ def get_effective_world_matrix(obj) -> Matrix:
 
 def set_object_world_matrix(obj, world_mat: Matrix):
     """Asigna la matriz mundial de `obj` respetando exactamente su relación `parent` local."""
+    # F9 can restore the parent channels before its evaluated matrix_world.
+    # Writing matrix_world also derives local channels from that cached matrix.
+    # Keep the immediate world value, then make the exact local basis authoritative.
+    world = world_mat.copy()
     if obj.parent is not None:
         parent_world = get_effective_world_matrix(obj.parent) @ obj.matrix_parent_inverse
-        obj.matrix_basis = parent_world.inverted_safe() @ world_mat
+        local = parent_world.inverted_safe() @ world
+        obj.matrix_world = world
+        obj.matrix_basis = local
     else:
-        obj.matrix_basis = world_mat.copy()
-    obj.matrix_world = world_mat.copy()
+        obj.matrix_world = world
 
 
 def reparent_sketch_object_keep_world(obj, new_parent):
@@ -460,17 +523,34 @@ def compute_hierarchy_local_bounds(obj) -> tuple[Vector, Vector] | None:
             found = True
         else:
             rel_mat = inv_root @ get_effective_world_matrix(node)
-            for x in (mn.x, mx.x):
-                for y in (mn.y, mx.y):
-                    for z in (mn.z, mx.z):
-                        p = rel_mat @ Vector((x, y, z))
-                        min_pt.x = min(min_pt.x, p.x)
-                        min_pt.y = min(min_pt.y, p.y)
-                        min_pt.z = min(min_pt.z, p.z)
-                        max_pt.x = max(max_pt.x, p.x)
-                        max_pt.y = max(max_pt.y, p.y)
-                        max_pt.z = max(max_pt.z, p.z)
-            found = True
+            if is_sketch_object(node):
+                spans = KERNEL.measure_world_spans(
+                    ensure_sketch_context(node),
+                    [float(rel_mat[r][c]) for c in range(4) for r in range(4)],
+                    [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)],
+                    False,
+                )
+                if spans is None:
+                    continue
+                min_pt.x = min(min_pt.x, spans[0][0])
+                min_pt.y = min(min_pt.y, spans[1][0])
+                min_pt.z = min(min_pt.z, spans[2][0])
+                max_pt.x = max(max_pt.x, spans[0][1])
+                max_pt.y = max(max_pt.y, spans[1][1])
+                max_pt.z = max(max_pt.z, spans[2][1])
+                found = True
+            else:
+                for x in (mn.x, mx.x):
+                    for y in (mn.y, mx.y):
+                        for z in (mn.z, mx.z):
+                            p = rel_mat @ Vector((x, y, z))
+                            min_pt.x = min(min_pt.x, p.x)
+                            min_pt.y = min(min_pt.y, p.y)
+                            min_pt.z = min(min_pt.z, p.z)
+                            max_pt.x = max(max_pt.x, p.x)
+                            max_pt.y = max(max_pt.y, p.y)
+                            max_pt.z = max(max_pt.z, p.z)
+                found = True
 
     return (min_pt, max_pt) if found else None
 
@@ -728,7 +808,10 @@ def restore_edit_history(context=None):
                 previous = obj
             obj = get_editing_context_object(ctx)
             if obj is not None and len(_EDIT_CONTEXT_STACK) == len(state.get("stack", [])):
-                KERNEL.restore_selection_snapshot(ensure_sketch_context(obj), *state.get("selection", [[], [], []]))
+                selected = state.get("selection", [[], [], []])
+                KERNEL.restore_selection_snapshot(ensure_sketch_context(obj), *selected)
+                if len(selected) > 2 and selected[2] and hasattr(scene, 'sketch_snaps'):
+                    scene.sketch_snaps.edit_vertices = True
         except (ValueError, TypeError, AttributeError, KeyError, OverflowError):
             _EDIT_CONTEXT_STACK.clear()
     obj = get_editing_context_object(ctx)
@@ -748,6 +831,8 @@ def enter_sketch_context(context, obj, preserve_sketch_tool: bool = False) -> bo
     if not is_sketch_group(obj) or is_sketch_group_locked(obj):
         return False
 
+    from .workplane import reset
+    reset()
     was_outside = get_editing_context_object(context) is None
     curr_tool = get_current_view3d_tool_id(context)
     if was_outside and curr_tool is not None and not curr_tool.startswith("sketch_mode."):
@@ -783,7 +868,22 @@ def enter_sketch_context(context, obj, preserve_sketch_tool: bool = False) -> bo
     return True
 
 
+def _restore_native_tool(context):
+    tool = _SAVED_BLENDER_TOOL_ID
+    set_view3d_tool_safe(context, tool if tool and not tool.startswith("sketch_mode.") else "builtin.select_box")
+
+
+def _clear_group_overlay():
+    from .viewport_overlay import OVERLAY_STATE
+    OVERLAY_STATE.clear()
+
+
 def exit_sketch_context(context) -> bool:
+    from .workplane import reset
+    reset()
+    settings = getattr(context.scene, "sketch_snaps", None)
+    if settings is not None:
+        settings.edit_vertices = settings.edit_hidden = False
     KERNEL.clear_all_selections()
     if not _EDIT_CONTEXT_STACK:
         refresh_scene_attenuation(context)
@@ -808,19 +908,25 @@ def exit_sketch_context(context) -> bool:
             context.view_layer.objects.active = exited_obj
         else:
             context.view_layer.objects.active = None
-        restore_tool = (
-            _SAVED_BLENDER_TOOL_ID
-            if (_SAVED_BLENDER_TOOL_ID and not _SAVED_BLENDER_TOOL_ID.startswith("sketch_mode."))
-            else "builtin.select_box"
-        )
-        set_view3d_tool_safe(context, restore_tool)
+        _restore_native_tool(context)
+    _clear_group_overlay()
     refresh_scene_attenuation(context)
     save_edit_history(context)
     return True
 
 
 def exit_all_sketch_contexts(context=None):
+    from .workplane import reset
+    reset()
+    had_group = bool(_EDIT_CONTEXT_STACK)
     _EDIT_CONTEXT_STACK.clear()
+    if had_group:
+        _clear_group_overlay()
+        if context is not None and (get_current_view3d_tool_id(context) or "").startswith("sketch_mode."):
+            _restore_native_tool(context)
+    settings = getattr(getattr(context or bpy.context, 'scene', None), 'sketch_snaps', None)
+    if settings is not None:
+        settings.edit_vertices = settings.edit_hidden = False
     KERNEL.clear_all_selections()
     refresh_scene_attenuation(context)
     save_edit_history(context)
@@ -1100,6 +1206,9 @@ def refresh_scene_attenuation(context=None):
                                     space.shading.color_type = _SAVED_SHADING_MODES.pop(ptr)
                         area.tag_redraw()
         _SAVED_SHADING_MODES.clear()
+    # Enter/exit and Hide Rest can change the winning section without moving a plane.
+    if _SECTION_CLIPS_BY_MESH or _SECTION_CONFLICTS or _SECTIONS_NEED_RESTORE:
+        refresh_all_section_clipped_meshes()
 
 
 # =============================================================================
@@ -1181,6 +1290,115 @@ def create_sketch_group_object(
     return grp_obj
 
 
+def selected_move_groups(context):
+    """Validate the whole selection before moving or relinking any object."""
+    edit = get_editing_context_object(context)
+    active = context.active_object
+    groups = list(context.selected_objects)
+    if not edit or active not in groups or not groups or is_sketch_group_locked(edit):
+        raise ValueError("Selecciona un grupo activo dentro del grupo abierto")
+    for obj in groups:
+        if not is_sketch_group(obj) or obj.parent != edit or obj.type != 'MESH':
+            raise ValueError("Selecciona solo grupos CAD cerrados del nivel actual")
+        if (is_sketch_group_locked(obj) or not obj.is_editable or not obj.data.is_editable
+                or obj.mode != 'OBJECT' or obj.data.is_editmode or obj.data == edit.data):
+            raise ValueError(f"El grupo {obj.name} está bloqueado o en edición")
+    return [active] + [obj for obj in groups if obj != active]
+
+
+def link_group_data(context):
+    groups = selected_move_groups(context)
+    source = groups[0]
+    edit = get_editing_context_object(context)
+    cid = ensure_sketch_context(edit)
+    if len(groups) < 2 or any(KERNEL.selection_counts(cid)) or KERNEL.get_selected_vertices(cid):
+        raise ValueError("Selecciona al menos dos grupos CAD sin geometría suelta")
+    mesh = source.data
+    cid = ensure_sketch_context(source, verify_blob=True)
+    if not mesh.get("sketch_blob"):
+        raise ValueError("La malla de origen no tiene datos CAD persistentes")
+    targets = [obj for obj in groups[1:] if obj.data != mesh]
+    if not targets:
+        return 0
+    keys = ("sketch_ctx_id", "sketch_kernel_uid", "sketch_rev", "sketch_blob",
+            "sketch_component_def", "sketch_component_desc", "is_sketch_component")
+    previous = [(obj, obj.data, {key: obj[key] for key in keys if key in obj}) for obj in targets]
+    try:
+        for obj in targets:
+            obj.data = mesh
+            for key in keys:
+                if key in mesh:
+                    obj[key] = mesh[key]
+                elif key in obj:
+                    del obj[key]
+            if ensure_sketch_context(obj) != cid:
+                raise RuntimeError("La malla y los datos CAD no coinciden")
+        context.view_layer.update()
+        refresh_scene_attenuation(context)
+        save_edit_history(context)
+    except Exception:
+        for obj, data, props in previous:
+            obj.data = data
+            for key in keys:
+                if key in props:
+                    obj[key] = props[key]
+                elif key in obj:
+                    del obj[key]
+        raise
+    return len(targets)
+
+
+def copy_group_tree(context, source, world_matrix, *, linked=False):
+    """Preserve the tree and local transforms, sharing data only when requested."""
+    data_map = {}
+    created = []
+
+    def duplicate(src, parent):
+        obj = src.copy()
+        created.append(obj)
+        if "sketch_obj_uid" in obj:
+            del obj["sketch_obj_uid"]
+        for col in src.users_collection or (context.collection,):
+            col.objects.link(obj)
+        obj.parent = parent
+        obj.matrix_parent_inverse = src.matrix_parent_inverse.copy()
+        obj.matrix_basis = src.matrix_basis.copy()
+        if src.data is not None and not linked:
+            if src.data not in data_map:
+                if is_sketch_object(src):
+                    ensure_sketch_context(src)
+                data = src.data.copy()
+                data_map[src.data] = data
+                if is_sketch_object(src):
+                    # An independent SKM8 snapshot. Materialize its Rust graph
+                    # on first use, avoiding discarded contexts on array edits.
+                    data["sketch_ctx_id"] = data["sketch_kernel_uid"] = 0
+            obj.data = data_map[src.data]
+            if is_sketch_object(src):
+                obj["sketch_ctx_id"] = obj["sketch_kernel_uid"] = 0
+                obj["sketch_blob"] = obj.data["sketch_blob"]
+                for block in (obj, obj.data):
+                    for prop in ("is_sketch_component", "sketch_component_def", "sketch_component_desc"):
+                        if prop in block:
+                            del block[prop]
+        for child in src.children:
+            if not is_sketch_section_plane(child):
+                duplicate(child, obj)
+        return obj
+
+    try:
+        root = duplicate(source, source.parent)
+        set_object_world_matrix(root, world_matrix)
+        return root
+    except Exception:
+        for obj in reversed(created):
+            bpy.data.objects.remove(obj, do_unlink=True)
+        for data in data_map.values():
+            if isinstance(data, bpy.types.Mesh) and not data.users:
+                bpy.data.meshes.remove(data)
+        raise
+
+
 def make_component_instance(context, source_obj, world_matrix=None, override_parent=False, parent_obj=None):
     """Crea una instancia de Componente vinculada estilo `Alt+D` (comparte `Mesh` y `ContextId`),
     clonando también recursivamente todos sus subgrupos hijos anidados.
@@ -1251,7 +1469,7 @@ def make_object_unique(obj) -> int:
 def sync_rust_to_blender_mesh(obj, ctx_id: int, update_blob: bool = True, *, local_clips=None):
     """Sincroniza buffers planos (vértices, aristas, diagonales HIDDEN, caras, materiales, UVs y cortes) usando `foreach_set`."""
     if local_clips is None:
-        local_clips = get_local_clip_planes_for_object(obj)
+        local_clips = _section_clips_for_sync(obj)
     verts, edges, edge_flags, loop_verts, loop_edges, face_ids, mat_indices, loop_uvs = KERNEL.export_mesh_ex(
         ctx_id,
         local_clips if local_clips else None,
@@ -1369,38 +1587,51 @@ def sync_rust_to_blender_mesh(obj, ctx_id: int, update_blob: bool = True, *, loc
 
 def refresh_all_section_clipped_meshes():
     """Comparar los planos locales con el último export, sin serializar el grafo."""
-    global _REFRESHING_SECTIONS
+    global _REFRESHING_SECTIONS, _SECTIONS_NEED_RESTORE
     if _REFRESHING_SECTIONS:
         return
     _REFRESHING_SECTIONS = True
     try:
         planes = _active_section_planes()
-        if not planes and not _SECTION_CLIPS_BY_MESH:
+        if not (planes or _SECTION_CLIPS_BY_MESH or _SECTION_CONFLICTS or _SECTIONS_NEED_RESTORE):
             return
-        # Una malla vinculada se escribe una sola vez. Priorizar la instancia
-        # del ámbito de corte frente a otra fuera de él.
+        edit = get_editing_context_object()
         candidates = {}
         for obj in bpy.data.objects:
             if not is_sketch_object(obj) or obj.data is None:
                 continue
             key = obj.data.as_pointer()
             clips = get_local_clip_planes_for_object(obj, planes)
-            if key not in candidates or len(clips) > len(candidates[key][1]):
-                candidates[key] = (obj, clips)
-        for key in _SECTION_CLIPS_BY_MESH.keys() - candidates.keys():
-            del _SECTION_CLIPS_BY_MESH[key]
-        for key, (obj, clips) in candidates.items():
-            if clips == _SECTION_CLIPS_BY_MESH.get(key, []) and bool(clips) == bool(obj.get("blendsketch_section_clipped")):
+            candidates.setdefault(key, []).append((obj, clips))
+        for cache in (_SECTION_CLIPS_BY_MESH, _SECTION_CONFLICTS):
+            for key in cache.keys() - candidates.keys():
+                del cache[key]
+        for key, peers in candidates.items():
+            obj, clips = _resolve_section_export(peers, edit)
+            if (_clip_key(clips) == _clip_key(_SECTION_CLIPS_BY_MESH.get(key, []))
+                    and all(bool(clips) == bool(peer.get("blendsketch_section_clipped"))
+                            for peer, _ in peers)):
                 continue
             cid = ensure_sketch_context(obj)
             sync_rust_to_blender_mesh(obj, cid, update_blob=False, local_clips=clips)
+        _SECTIONS_NEED_RESTORE = False
     finally:
         _REFRESHING_SECTIONS = False
 
 
+def _reset_section_cache():
+    global _SECTIONS_NEED_RESTORE
+    _SECTION_CLIPS_BY_MESH.clear()
+    _SECTION_CONFLICTS.clear()
+    # A restored Mesh can still contain the previous cropped buffer with cuts disabled.
+    _SECTIONS_NEED_RESTORE = True
+
+
 @persistent
 def _on_load_post(_dummy):
-    _SECTION_CLIPS_BY_MESH.clear()
+    from .workplane import reset
+    reset()
+    _reset_section_cache()
     _CTX_MESH_OWNER.clear()
     _CTX_BLOBS.clear()
     _EDIT_CONTEXT_STACK.clear()
@@ -1414,6 +1645,7 @@ def _on_load_post(_dummy):
                 pass
     KERNEL.clear_all_selections()
     save_edit_history()
+    refresh_all_section_clipped_meshes()
     try:
         from .shortcuts import rebuild_sketch_shortcut_keymaps
         rebuild_sketch_shortcut_keymaps()
@@ -1423,7 +1655,7 @@ def _on_load_post(_dummy):
 
 @persistent
 def _on_undo_redo_post(_dummy):
-    _SECTION_CLIPS_BY_MESH.clear()
+    _reset_section_cache()
     for obj in bpy.data.objects:
         if is_sketch_object(obj):
             try:
@@ -1453,8 +1685,10 @@ def register_handlers():
 
 
 def unregister_handlers():
-    _SECTION_CLIPS_BY_MESH.clear()
+    from .workplane import reset
+    reset()
     exit_all_sketch_contexts()
+    _reset_section_cache()
     if _on_depsgraph_update_post in bpy.app.handlers.depsgraph_update_post:
         bpy.app.handlers.depsgraph_update_post.remove(_on_depsgraph_update_post)
     if _on_load_post in bpy.app.handlers.load_post:

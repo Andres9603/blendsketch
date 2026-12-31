@@ -124,6 +124,8 @@ def register_hover_pin(pt: Vector):
 
 
 def clear_hover_pins():
+    global _LAST_TOUCHED_EDGE_DIR
+    _LAST_TOUCHED_EDGE_DIR = None
     _HOVER_REF_PINS.clear()
     _HOVER_DWELL_STATE["pt"] = None
     _HOVER_DWELL_STATE["since"] = 0.0
@@ -178,6 +180,18 @@ def _collect_scene_snap_instances(context, active_edit_obj):
     return instances
 
 
+def drawing_face(context, mx, my, obj=None, **kwargs):
+    from ..workplane import current
+    plane = current(obj)
+    if plane:
+        return plane, obj, 0
+    return pick_viewport_face(context, mx, my, obj=obj, **kwargs)
+
+
+def solve_drawing_snap(*args, **kwargs):
+    return solve_viewport_snap(*args, drawing=True, **kwargs)
+
+
 def solve_viewport_snap(
     context,
     mouse_region_x: float,
@@ -187,6 +201,10 @@ def solve_viewport_snap(
     start_pt: Vector | None = None,
     locked_axis: int = 0,
     custom_axis_dir: Vector | None = None,
+    drawing=False,
+    rectangle=False,
+    rectangle_plane=None,
+    free_corner=False,
 ):
     region = context.region
     rv3d = context.region_data
@@ -202,20 +220,33 @@ def solve_viewport_snap(
     direction = view3d_utils.region_2d_to_vector_3d(region, rv3d, coord)
 
     view_proj = _mat4_to_cols_array(rv3d.perspective_matrix)
-    active_origin_mat = _mat4_to_cols_array(get_working_axes_matrix(context, obj))
+    from ..workplane import current
+    plane = current(obj) if drawing else None
+    active_origin_mat = _mat4_to_cols_array(plane.matrix() if plane else get_working_axes_matrix(context, obj))
     start_arr = [float(start_pt.x), float(start_pt.y), float(start_pt.z)] if start_pt is not None else None
 
     snaps = getattr(context.scene, "sketch_snaps", None)
     radius_px = float(snaps.snap_radius_px) if snaps is not None else 14.0
+    if rectangle:
+        radius_px = 0. if free_corner else float(getattr(snaps, "rectangle_snap_px", 6))
+        if plane and rectangle_plane is None:
+            rectangle_plane = (plane.hit_world, plane.normal_world)
     snap_mask = build_snap_mask(context.scene)
-    hover_arr = [[float(p.x), float(p.y), float(p.z)] for p in _HOVER_REF_PINS]
+    if rectangle and getattr(snaps, "edit_hidden", False):
+        snap_mask |= 1 << 7  # EDIT_HIDDEN only in the editable instance
+    hover_arr = [] if rectangle else [[float(p.x), float(p.y), float(p.z)] for p in _HOVER_REF_PINS]
     cdir_arr = (
         [float(custom_axis_dir.x), float(custom_axis_dir.y), float(custom_axis_dir.z)]
         if (custom_axis_dir is not None and custom_axis_dir.length > 1e-6)
         else None
     )
 
-    scene_instances = _collect_scene_snap_instances(context, obj)
+    # Ctrl and radius zero need only the initial face. Subsequent samples
+    # on the fixed plane don't require traversing the scene or its edge trees.
+    if rectangle and rectangle_plane is not None and radius_px <= 0.:
+        scene_instances = []
+    else:
+        scene_instances = _collect_scene_snap_instances(context, obj)
 
     res = KERNEL.solve_snap_scene(
         scene_instances,
@@ -231,8 +262,11 @@ def solve_viewport_snap(
         radius_px,
         hover_arr,
         cdir_arr,
+        bool(plane),
+        rectangle,
+        [list(v) for v in rectangle_plane] if rectangle_plane is not None else None,
     )
-    if cdir_arr is None:
+    if cdir_arr is None and not rectangle:
         _update_hover_pins_from_snap(res)
     return res
 

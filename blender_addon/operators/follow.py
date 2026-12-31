@@ -79,7 +79,7 @@ class SKETCH_OT_follow_me(bpy.types.Operator):
     """Barre una cara de Perfil 2D a lo largo de un recorrido 3D con ingletes exactos, revolución y biseles XOR"""
 
     bl_idname = "sketch_mode.follow_me"
-    bl_label = "Sketch Follow Me (Sígueme)"
+    bl_label = "Follow Me (Sígueme)"
     bl_options = {'REGISTER', 'UNDO'}
 
     def _refresh_step0_pick_profile(self, context, mx: float, my: float):

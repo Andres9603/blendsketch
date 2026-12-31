@@ -573,6 +573,41 @@ pub fn build_blender_mesh_buffers(graph: &TopologicalGraph) -> MeshExportBuffers
     }
 }
 
+pub(crate) fn normalized_planes(clip_planes: &[([f64; 3], [f64; 3])]) -> Vec<(DVec3, DVec3)> {
+    clip_planes
+        .iter()
+        .filter_map(|&(pt, n)| {
+            let nv = DVec3::from_array(n);
+            (nv.length_squared() > 1e-12).then(|| (DVec3::from_array(pt), nv.normalize()))
+        })
+        .collect()
+}
+
+/// The selection must use the same clipping rule as the shaded mesh.
+pub(crate) fn append_selection_triangle(
+    output: &mut Vec<[f32; 3]>,
+    triangle: [DVec3; 3],
+    planes: &[(DVec3, DVec3)],
+) {
+    if planes.is_empty() {
+        output.extend(triangle.map(|p| p.as_vec3().to_array()));
+        return;
+    }
+    let mut poly: Vec<_> = triangle.into_iter().map(|pos| ClipPolyVert {
+        pos, uv: DVec2::ZERO, next_edge_flag: edge_flags::HARD,
+    }).collect();
+    for &(pt, normal) in planes {
+        poly = clip_convex_poly_by_plane(&poly, pt, normal);
+        if poly.len() < 3 { return; }
+    }
+    for pair in poly[1..].windows(2) {
+        let [a, b, c] = [poly[0].pos, pair[0].pos, pair[1].pos];
+        if (b - a).cross(c - a).length_squared() > EPSILON.powi(4) {
+            output.extend([a, b, c].map(|p| p.as_vec3().to_array()));
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct ClipPolyVert {
     pos: DVec3,
@@ -661,13 +696,7 @@ pub fn build_blender_mesh_buffers_clipped(
         return build_blender_mesh_buffers(graph);
     }
 
-    let planes: Vec<(DVec3, DVec3)> = clip_planes
-        .iter()
-        .filter_map(|&(pt, n)| {
-            let nv = DVec3::from_array(n);
-            (nv.length_squared() > 1e-12).then(|| (DVec3::from_array(pt), nv.normalize()))
-        })
-        .collect();
+    let planes = normalized_planes(clip_planes);
     if planes.is_empty() {
         return build_blender_mesh_buffers(graph);
     }
@@ -796,6 +825,21 @@ pub fn build_blender_mesh_buffers_clipped(
         }
     }
 
+    // Loose edges do not appear in any triangle. Clip them separately.
+    for edge in graph.edges.values().filter(|e| e.adjacent_faces.is_empty()) {
+        if let Some((a, b)) = clip_segment_by_planes(
+            graph.vertices[&edge.v1], graph.vertices[&edge.v2], &planes,
+        ) {
+            let (u, v) = (get_or_add_v(a), get_or_add_v(b));
+            let key = (u.min(v), u.max(v));
+            if u != v && !pair_to_eidx.contains_key(&key) {
+                pair_to_eidx.insert(key, flags.len() as u32);
+                edges.extend([u, v]);
+                flags.push(edge.flags);
+            }
+        }
+    }
+
     MeshExportBuffers {
         verts,
         edges,
@@ -880,13 +924,7 @@ pub fn clip_cad_wires_and_section_cuts(
     graph: &TopologicalGraph,
     clip_planes: &[([f64; 3], [f64; 3])],
 ) -> (Vec<[f32; 3]>, Vec<[f32; 3]>) {
-    let planes: Vec<(DVec3, DVec3)> = clip_planes
-        .iter()
-        .filter_map(|&(pt, n)| {
-            let nv = DVec3::from_array(n);
-            (nv.length_squared() > 1e-12).then(|| (DVec3::from_array(pt), nv.normalize()))
-        })
-        .collect();
+    let planes = normalized_planes(clip_planes);
 
     let mut wires = Vec::new();
     for edge in graph.edges.values() {
@@ -930,6 +968,25 @@ pub fn clip_cad_wires_and_section_cuts(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loose_edges_and_selected_triangles_follow_two_planes() {
+        let mut graph = TopologicalGraph::new();
+        graph.add_sticky_segment(-DVec3::X, DVec3::X * 3.);
+        graph.add_sticky_segment(-DVec3::X, -DVec3::X * 2.);
+        let planes = [([0.; 3], [1., 0., 0.]), ([1., 0., 0.], [-1., 0., 0.])];
+        let mesh = build_blender_mesh_buffers_clipped(&graph, &planes);
+        assert_eq!(mesh.edges.len(), 2);
+        assert_eq!(mesh.edge_flags, vec![edge_flags::HARD]);
+        assert_eq!(mesh.verts.len(), 6);
+        assert!(mesh.verts.chunks_exact(3).all(|p| (0.0..=1.0).contains(&p[0])));
+        let mut points = Vec::new();
+        append_selection_triangle(&mut points, [-DVec3::X, DVec3::X * 3., DVec3::Y],
+                                  &normalized_planes(&planes));
+        assert!(!points.is_empty());
+        assert!(points.iter().all(|p| (0.0..=1.0).contains(&p[0])));
+        assert_eq!(graph.edges.len(), 2);
+    }
 
     fn add_rect_xy(g: &mut TopologicalGraph, x0: f64, y0: f64, x1: f64, y1: f64) {
         g.add_sticky_segment(DVec3::new(x0, y0, 0.0), DVec3::new(x1, y0, 0.0));

@@ -77,7 +77,7 @@ def _build_orthonormal_flip_frame(context, target_objs: list, edit_obj, use_glob
 
 
 def resolve_flip_assembly(context, use_global_axes: bool = False):
-    """Resuelve el objetivo actual para `Sketch Flip 3D` moderno:
+    """Resuelve el objetivo actual para `Flip 3D` moderno:
     Devuelve `(mode, groups, edit_obj, cid, use_whole, frame_mat, bmin_f, bmax_f, sig)`:
     - `mode == "ELEMENTS"`: caras/aristas seleccionadas dentro de `edit_obj` (o todo el grafo si no hay subgrupos).
     - `mode == "GROUPS"`: 1 o múltiples `SketchGroups` cerrados seleccionados en el nivel actual.
@@ -407,7 +407,7 @@ def _render_flip_planes_batches(
 
 
 def build_flip_planes_hover_overlay(context, mx: float, my: float):
-    """Dibuja en vivo los 3 Planos R/G/B de `Sketch Flip 3D` en cuanto la herramienta está activa en la barra `T`."""
+    """Dibuja en vivo los 3 Planos R/G/B de `Flip 3D` en cuanto la herramienta está activa en la barra `T`."""
     use_glob = bool(_FLIP_TOOL_STATE.get("use_global_axes", False))
     cp_mode = bool(_FLIP_TOOL_STATE.get("copy_mode", False))
     badge = "+" if cp_mode else ("G" if use_glob else "")
@@ -515,7 +515,7 @@ class SKETCH_OT_flip_modifier(bpy.types.Operator):
 
 
 class SKETCH_OT_flip_planes(bpy.types.Operator):
-    """Herramienta Visual Flip 3D estilo SketchUp moderno (Barra T / Shift+F): Planos Rojo/Verde/Azul en vivo, Clic voltea, Arrastrar y soltar refleja con imán, Ctrl Copia (+), Alt Ejes Locales/Globales"""
+    """Herramienta Visual Flip 3D estilo SketchUp moderno (Barra T / Shift+M): Planos Rojo/Verde/Azul en vivo, Clic voltea, Arrastrar y soltar refleja con imán, Ctrl Copia (+), Alt Ejes Locales/Globales"""
 
     bl_idname = "sketch_mode.flip_planes"
     bl_label = "Planos de Simetría Flip 3D"
@@ -678,7 +678,7 @@ class SKETCH_OT_flip_planes(bpy.types.Operator):
             cp_lbl = " [COPIA +]" if self.copy_mode else ""
             fr_lbl = " [Ejes Globales]" if self.use_global_axes else " [Ejes Locales]"
             context.area.header_text_set(
-                f"Sketch Flip 3D{cp_lbl}{fr_lbl} | Plano: {ax_lbl} | "
+                f"Flip 3D{cp_lbl}{fr_lbl} | Plano: {ax_lbl} | "
                 f"[Clic Plano]: Voltear | [Arrastrar y soltar]: Reflejar con Imán | [Ctrl]: Copia (+) | [Alt]: Local/Global | [X/Y/Z]: Directo"
             )
 
@@ -741,7 +741,7 @@ class SKETCH_OT_flip_planes(bpy.types.Operator):
             context, mx, my, self.frame_mat, (self.bmin_f + self.bmax_f) * 0.5, self.half_ext, self.offsets
         )
 
-        # Si se invocó con clic izquierdo desde la herramienta `Sketch Flip 3D` de la barra T:
+        # Si se invocó con clic izquierdo desde la herramienta `Flip 3D` de la barra T:
         if event.type == 'LEFTMOUSE' and event.value == 'PRESS':
             if self.hovered_axis in (0, 1, 2):
                 self.lmb_down = True

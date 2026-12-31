@@ -82,7 +82,7 @@ def parse_vcb_length_meters(raw_buf: str) -> float | None:
         return None
     sign = -1.0 if s.startswith("-") else 1.0
     body = s[1:].strip() if s[0] in "+-" else s
-    if not body:
+    if not body or body[0] in "+-" or not any(c.isdigit() for c in body):
         return None
 
     low = body.lower()
@@ -105,7 +105,8 @@ def parse_vcb_length_meters(raw_buf: str) -> float | None:
                 if in_val is None:
                     return None
                 total_m += in_val * 0.0254
-        return sign * total_m
+        res = sign * total_m
+        return res if math.isfinite(res) else None
 
     unit_mul = 1.0
     num_part = low
@@ -122,7 +123,64 @@ def parse_vcb_length_meters(raw_buf: str) -> float | None:
     val = _parse_simple_or_mixed_fraction(num_part)
     if val is None:
         return None
-    return sign * val * unit_mul
+    res = sign * val * unit_mul
+    return res if math.isfinite(res) else None
+
+
+def signed_vcb_length(raw: str) -> tuple[float | None, str]:
+    """Valida una distancia VCB con signo distinta de cero representable en Blender."""
+    if not raw:
+        return None, ""
+    value = parse_vcb_length_meters(raw)
+    if value is None or not math.isfinite(value) or abs(value) > 3.4028234e38:
+        return None, "Revisa la distancia"
+    if abs(value) <= 1e-6:
+        return None, "Distancia distinta de cero"
+    return value, ""
+
+
+def signed_vcb_angle_rad(raw: str) -> tuple[float | None, str]:
+    """Valida un ángulo o pendiente VCB con signo distinto de cero."""
+    if not raw:
+        return None, ""
+    rad = parse_vcb_angle_or_slope_rad(raw)
+    if rad is None or not math.isfinite(rad) or abs(rad) > 1e6:
+        return None, "Revisa el ángulo"
+    if abs(rad) <= 1e-6:
+        return None, "Ángulo distinto de cero"
+    return rad, ""
+
+
+def drawing_length(raw):
+    """Positive distance representable by a Blender preview vector."""
+    value = parse_vcb_length_meters(raw)
+    if value is None or not 1e-6 < value <= 3.4028234e38:
+        return None
+    return value
+
+
+def rectangle_lengths(raw):
+    # A semicolon makes both decimal commas unambiguous. Keep 2,3 as 2 m by 3 m.
+    fields = raw.split(';' if ';' in raw else ',')
+    if len(fields) > 2:
+        return None
+    width = drawing_length(fields[0])
+    height = drawing_length(fields[1]) if len(fields) == 2 else width
+    if width is None or height is None:
+        return None
+    return width, height
+
+
+def rectangle_character(event, raw):
+    if event.value != 'PRESS' or event.ctrl or event.alt or event.oskey:
+        return None
+    char = getattr(event, "unicode", "")
+    if char in (';', ',') and not event.type.startswith('NUMPAD_'):
+        return char
+    if event.type in {'COMMA', 'SEMI_COLON'}:
+        return ',' if event.type == 'COMMA' else ';'
+    field = raw.rsplit(';', 1)[-1].rsplit(',', 1)[-1]
+    return vcb_length_char_from_event(event, field, allow_negative=False)
 
 
 def vcb_length_char_from_event(event, current_buf: str, allow_negative: bool = True) -> str | None:
@@ -167,28 +225,39 @@ def parse_vcb_angle_or_slope_rad(raw_buf: str) -> float | None:
         return None
     if ":" in s:
         rise_s, run_s = s.split(":", 1)
+        run_clean = run_s.strip()
+        if not run_clean or any(c in "+-" for c in run_clean[1:]):
+            return None
         try:
             rise = float(rise_s.strip())
-            run = float(run_s.strip())
+            run = float(run_clean)
         except ValueError:
             return None
-        if abs(run) <= 1e-9:
+        if not (math.isfinite(rise) and math.isfinite(run)) or abs(run) <= 1e-9:
             return None
-        return math.atan2(rise, run)
+        rad = math.atan2(rise, run)
+        return rad if math.isfinite(rad) else None
     if s.endswith("%"):
         try:
             pct = float(s[:-1].strip())
         except ValueError:
             return None
-        return math.atan(pct * 0.01)
+        if not math.isfinite(pct):
+            return None
+        rad = math.atan(pct * 0.01)
+        return rad if math.isfinite(rad) else None
     if s.endswith("°"):
         s = s[:-1].strip()
     elif s.endswith("d"):
         s = s[:-1].strip()
     try:
-        return math.radians(float(s))
+        deg = float(s)
     except ValueError:
         return None
+    if not math.isfinite(deg):
+        return None
+    rad = math.radians(deg)
+    return rad if math.isfinite(rad) else None
 
 
 def parse_scale_or_length_vcb(raw_buf: str, ref_span_meters: float = 0.0) -> float | None:
@@ -203,11 +272,15 @@ def parse_scale_or_length_vcb(raw_buf: str, ref_span_meters: float = 0.0) -> flo
         if ref_span_meters <= 1e-6:
             return None
         target_m = parse_vcb_length_meters(s)
-        return (target_m / ref_span_meters) if target_m is not None else None
-    try:
-        return float(s.replace(",", "."))
-    except ValueError:
-        return None
+        value = target_m / ref_span_meters if target_m is not None else None
+    else:
+        try:
+            value = float(s.replace(",", "."))
+        except ValueError:
+            return None
+    if value is not None and (value == 0. or 1e-4 <= abs(value) <= 1e8):
+        return value
+    return None
 
 
 def _axis_code_from_key_event(event, allow_plane_lock: bool = False) -> int | None:

@@ -72,6 +72,7 @@ impl PlaneCluster {
 /// Región elemental plana (antes de filtrar por `void_cycles`), usada por el motor booleano XOR de Push/Pull
 #[derive(Debug, Clone)]
 pub struct RawPlanarRegion {
+    pub is_island: bool,
     pub normal: DVec3,
     pub plane_d: f64,
     pub basis_u: DVec3,
@@ -144,12 +145,13 @@ pub fn compute_raw_planar_regions(graph: &TopologicalGraph) -> Vec<RawPlanarRegi
         }
 
         let extracted = extract_planar_faces_on_plane(plane, &coplanar_edges, &graph.vertices);
-        for (outer_loop, holes) in extracted {
+        for (outer_loop, holes, is_island) in extracted {
             let sig = canonical_cycle_signature(&outer_loop);
             if !seen_signatures.insert(sig) {
                 continue;
             }
             regions.push(RawPlanarRegion {
+                is_island,
                 normal: plane.normal,
                 plane_d: plane.d,
                 basis_u: plane.basis_u,
@@ -340,7 +342,7 @@ fn extract_planar_faces_on_plane(
     plane: &PlaneCluster,
     coplanar_edges: &[(EdgeId, VertexId, VertexId)],
     vertices_3d: &BTreeMap<VertexId, DVec3>,
-) -> Vec<(Vec<VertexId>, Vec<Vec<VertexId>>)> {
+) -> Vec<(Vec<VertexId>, Vec<Vec<VertexId>>, bool)> {
     // 1. Podar aristas puente (incluye todas las ramas abiertas de grado 1 y conexiones sueltas)
     let cycle_edges = filter_non_bridge_edges(coplanar_edges);
     if cycle_edges.len() < 3 {
@@ -408,6 +410,7 @@ fn extract_planar_faces_on_plane(
 
     // Para cada componente isla con contorno exterior CW, buscar la cara interior de MENOR área
     // (su contenedor directo inmediato) que contenga un punto de esa isla.
+    let mut nested = BTreeSet::new();
     for (island_comp_idx, comp) in comp_cycles_list.iter().enumerate() {
         let Some((cw_hole_loop, island_area)) = &comp.outer_cw_contour else {
             continue;
@@ -429,13 +432,14 @@ fn extract_planar_faces_on_plane(
         }
 
         if let Some(parent_idx) = best_parent_idx {
+            nested.insert(island_comp_idx);
             all_faces[parent_idx].3.push(cw_hole_loop.clone());
         }
     }
 
     all_faces
         .into_iter()
-        .map(|(_, outer, _, holes)| (outer, holes))
+        .map(|(idx, outer, _, holes)| (outer, holes, nested.contains(&idx)))
         .collect()
 }
 

@@ -128,7 +128,7 @@ def create_section_plane_object(context, center_w: Vector, normal_kept_w: Vector
 
 
 class SKETCH_OT_place_section_plane(bpy.types.Operator):
-    """Coloca un Plano de Corte Arquitectónico en vivo (`Section Plane` — Alt+S): apunta a una cara o bloquea X/Y/Z y haz clic"""
+    """Coloca un Plano de Corte Arquitectónico en vivo (`Section Plane` — Shift+Alt+S): apunta a una cara o bloquea X/Y/Z y haz clic"""
 
     bl_idname = "sketch_mode.place_section_plane"
     bl_label = "Colocar Section Plane"

@@ -28,12 +28,12 @@ pub struct PickedFaceInfo {
     pub opposing_world_distances: Vec<f64>,
 }
 
-pub fn pick_face_by_ray(
+pub(crate) fn nearest_face_hit(
     graph: &TopologicalGraph,
     ray_origin_world: DVec3,
     ray_dir_world: DVec3,
     model_matrix: DMat4,
-) -> Option<PickedFaceInfo> {
+) -> Option<(f64, &Face, DVec3)> {
     if graph.faces.is_empty() {
         return None;
     }
@@ -65,7 +65,17 @@ pub fn pick_face_by_ray(
         }
     }
 
-    let (_, face, hit_local) = best?;
+    best
+}
+
+pub fn pick_face_by_ray(
+    graph: &TopologicalGraph,
+    ray_origin_world: DVec3,
+    ray_dir_world: DVec3,
+    model_matrix: DMat4,
+) -> Option<PickedFaceInfo> {
+    let (_, face, hit_local) =
+        nearest_face_hit(graph, ray_origin_world, ray_dir_world, model_matrix)?;
     let hit_world = model_matrix.transform_point3(hit_local);
 
     let raw_n_world = model_matrix
@@ -934,6 +944,7 @@ pub fn apply_rotate_or_copy_selection(
     let mut new_graph = TopologicalGraph::new();
     new_graph.guide_lines = graph.guide_lines.clone();
     new_graph.guide_points = graph.guide_points.clone();
+    new_graph.dimensions = graph.dimensions.clone();
     let mut soft_segments: Vec<(DVec3, DVec3)> = Vec::new();
     let mut user_hidden_segments: Vec<(DVec3, DVec3)> = Vec::new();
     let mut curve_segments: Vec<(DVec3, DVec3, bool, Option<DVec3>)> = Vec::new();
@@ -1011,9 +1022,16 @@ pub fn apply_rotate_or_copy_selection(
     }
 
     rebuild_faces(&mut new_graph);
+    transfer_materials(graph, &mut new_graph, post_pos);
+    let controls: Vec<_> = sel.vertices.iter().copied().map(post_pos).collect();
     *graph = new_graph;
 
     sel.clear();
+    for (&id, &v) in &graph.vertices {
+        if controls.iter().any(|&p| p.distance_squared(v) <= EPSILON * EPSILON) {
+            sel.vertices.insert(id);
+        }
+    }
     for (ta, tb) in &selected_moved_targets {
         for (&eid, e) in &graph.edges {
             let ea = graph.vertices[&e.v1];
@@ -1032,13 +1050,46 @@ pub fn apply_rotate_or_copy_selection(
 // =============================================================================
 // ESCALAR SELECCIÓN (`S` / `Sketch Scale`: Uniforme, Eje X/Y/Z o Dirección Libre)
 // =============================================================================
+// A split caused by an automatic fold inherits the material of the
+// original polygon. When two sides coincide, keep the first painted one.
+fn transfer_materials(graph: &TopologicalGraph, out: &mut TopologicalGraph, post: impl Fn(VertexId) -> DVec3) {
+    if graph.face_materials.is_empty() { return; }
+    let mut owners: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
+    let key = |p: DVec3| p.to_array().map(|v| if v == 0.0 { 0 } else { v.to_bits() });
+    for (&id, face) in &graph.faces {
+        let slot = graph.get_face_material(id);
+        if slot > 0 {
+            for &vid in &face.outer_loop {
+                owners.entry(key(post(vid))).or_default().insert((id, slot));
+            }
+        }
+    }
+    for face in out.faces.values() {
+        let mut keys = face.outer_loop.iter().map(|v| key(out.vertices[v]));
+        let Some(first) = keys.next().and_then(|k| owners.get(&k)) else { continue; };
+        let material = first.iter().find(|pair| {
+            keys.clone().all(|k| owners.get(&k).is_some_and(|list| list.contains(*pair)))
+        });
+        if let Some(&(_, slot)) = material {
+            out.face_materials.insert(canonical_cycle_signature(&face.outer_loop), slot);
+        }
+    }
+}
+
 fn scale_point_around_pivot(
     pt: DVec3,
     pivot: DVec3,
     scale_xyz: DVec3,
     custom_dir_local: Option<DVec3>,
+    linear_local: Option<DMat3>,
 ) -> DVec3 {
     let rel = pt - pivot;
+    if let Some(m) = linear_local {
+        return pivot + m * rel;
+    }
+    if scale_xyz == DVec3::ZERO && custom_dir_local.is_none() {
+        return DVec3::new(pt.x, pt.y, pivot.z);
+    }
     if let Some(cdir) = custom_dir_local {
         let u = cdir.normalize_or_zero();
         if u.length_squared() > 0.5 {
@@ -1049,12 +1100,60 @@ fn scale_point_around_pivot(
     pivot + DVec3::new(rel.x * scale_xyz.x, rel.y * scale_xyz.y, rel.z * scale_xyz.z)
 }
 
+pub fn measure_world_spans_in_graph(
+    graph: &TopologicalGraph,
+    sel: Option<&SelectionSet>,
+    model_matrix: DMat4,
+    dirs_world: &[DVec3],
+) -> Option<Vec<(f64, f64)>> {
+    let unit_dirs: Vec<DVec3> = dirs_world.iter().map(|d| d.normalize_or_zero()).collect();
+    let mut bounds = vec![(f64::INFINITY, f64::NEG_INFINITY); unit_dirs.len()];
+    let mut found = false;
+
+    let mut visit = |pt: DVec3| {
+        let pw = model_matrix.transform_point3(pt);
+        for (i, &u) in unit_dirs.iter().enumerate() {
+            if u.length_squared() > 0.5 {
+                let v = pw.dot(u);
+                bounds[i].0 = bounds[i].0.min(v);
+                bounds[i].1 = bounds[i].1.max(v);
+            }
+        }
+        found = true;
+    };
+
+    if let Some(s) = sel {
+        let (vids, _) = collect_selected_move_sets(graph, s);
+        for vid in vids {
+            if let Some(&pt) = graph.vertices.get(&vid) {
+                visit(pt);
+            }
+        }
+    } else {
+        for &pt in graph.vertices.values() {
+            visit(pt);
+        }
+    }
+
+    if !found {
+        return None;
+    }
+    Some(
+        unit_dirs
+            .iter()
+            .zip(bounds)
+            .map(|(&u, (lo, hi))| if u.length_squared() > 0.5 { (lo, hi) } else { (0.0, 0.0) })
+            .collect(),
+    )
+}
+
 pub fn preview_scale_selection_lines(
     graph: &TopologicalGraph,
     sel: &SelectionSet,
     pivot_local: DVec3,
     scale_xyz: DVec3,
     custom_dir_local: Option<DVec3>,
+    linear_local: Option<DMat3>,
 ) -> Vec<[f32; 3]> {
     let (moved_vids, _) = collect_selected_move_sets(graph, sel);
     if moved_vids.is_empty() {
@@ -1073,12 +1172,12 @@ pub fn preview_scale_selection_lines(
             continue;
         }
         let p1 = if m1 {
-            scale_point_around_pivot(graph.vertices[&e.v1], pivot_local, scale_xyz, custom_dir_local)
+            scale_point_around_pivot(graph.vertices[&e.v1], pivot_local, scale_xyz, custom_dir_local, linear_local)
         } else {
             graph.vertices[&e.v1]
         };
         let p2 = if m2 {
-            scale_point_around_pivot(graph.vertices[&e.v2], pivot_local, scale_xyz, custom_dir_local)
+            scale_point_around_pivot(graph.vertices[&e.v2], pivot_local, scale_xyz, custom_dir_local, linear_local)
         } else {
             graph.vertices[&e.v2]
         };
@@ -1094,26 +1193,39 @@ pub fn apply_scale_selection(
     pivot_local: DVec3,
     scale_xyz: DVec3,
     custom_dir_local: Option<DVec3>,
+    linear_local: Option<DMat3>,
 ) -> Result<(), String> {
     let (moved_vids, _) = collect_selected_move_sets(graph, sel);
     if moved_vids.is_empty() {
         return Err("No hay aristas ni caras seleccionadas para escalar".to_string());
     }
-    if scale_xyz.x.abs() < 1e-5 || scale_xyz.y.abs() < 1e-5 || scale_xyz.z.abs() < 1e-5 {
+    if !scale_xyz.is_finite() || !pivot_local.is_finite()
+        || custom_dir_local.is_some_and(|d| !d.is_finite() || d.length_squared() < 1e-12)
+        || linear_local.is_some_and(|m| !m.x_axis.is_finite() || !m.y_axis.is_finite() || !m.z_axis.is_finite())
+        || scale_xyz.to_array().iter().any(|&s| s != 0.0 && s.abs() < 1e-5) {
         return Err("Factor de escala demasiado pequeño".to_string());
     }
-    let is_uniform = custom_dir_local.is_none()
+    let flatten = scale_xyz.to_array().contains(&0.0)
+        || linear_local.is_some_and(|m| m.determinant().abs() < 1e-12);
+    let is_uniform = !flatten && custom_dir_local.is_none() && linear_local.is_none()
         && (scale_xyz.x - scale_xyz.y).abs() < 1e-6
         && (scale_xyz.y - scale_xyz.z).abs() < 1e-6;
 
     let post_pos = |vid: VertexId| -> DVec3 {
         let p = graph.vertices[&vid];
         if moved_vids.contains(&vid) {
-            scale_point_around_pivot(p, pivot_local, scale_xyz, custom_dir_local)
+            scale_point_around_pivot(p, pivot_local, scale_xyz, custom_dir_local, linear_local)
         } else {
             p
         }
     };
+
+    if flatten && !graph.edges.values().any(|e| {
+        (moved_vids.contains(&e.v1) || moved_vids.contains(&e.v2))
+            && post_pos(e.v1).distance_squared(post_pos(e.v2)) > EPSILON * EPSILON
+    }) {
+        return Err("El aplanado reduciría la selección a un punto".into());
+    }
 
     let mut autofold_diagonals: Vec<(DVec3, DVec3)> = Vec::new();
     for face in graph.faces.values() {
@@ -1167,7 +1279,7 @@ pub fn apply_scale_selection(
         }
         let new_cc = if m1 && m2 && is_uniform {
             e.curve_center
-                .map(|c| scale_point_around_pivot(c, pivot_local, scale_xyz, None))
+                .map(|c| scale_point_around_pivot(c, pivot_local, scale_xyz, None, None))
         } else if !m1 && !m2 {
             e.curve_center
         } else {
@@ -1198,6 +1310,7 @@ pub fn apply_scale_selection(
     let mut new_graph = TopologicalGraph::new();
     new_graph.guide_lines = graph.guide_lines.clone();
     new_graph.guide_points = graph.guide_points.clone();
+    new_graph.dimensions = graph.dimensions.clone();
     let mut soft_segments: Vec<(DVec3, DVec3)> = Vec::new();
     let mut user_hidden_segments: Vec<(DVec3, DVec3)> = Vec::new();
     let mut curve_segments: Vec<(DVec3, DVec3, bool, Option<DVec3>)> = Vec::new();
@@ -1275,9 +1388,16 @@ pub fn apply_scale_selection(
     }
 
     rebuild_faces(&mut new_graph);
+    transfer_materials(graph, &mut new_graph, post_pos);
+    let controls: Vec<_> = sel.vertices.iter().copied().map(post_pos).collect();
     *graph = new_graph;
 
     sel.clear();
+    for (&id, &v) in &graph.vertices {
+        if controls.iter().any(|&p| p.distance_squared(v) <= EPSILON * EPSILON) {
+            sel.vertices.insert(id);
+        }
+    }
     for (ta, tb) in &selected_moved_targets {
         for (&eid, e) in &graph.edges {
             let ea = graph.vertices[&e.v1];
@@ -1377,6 +1497,7 @@ pub fn apply_mirror_or_copy_selection(
                 plane_pt_local,
                 DVec3::new(-1.0, 1.0, 1.0),
                 Some(unit_n),
+                None,
             );
         }
         return apply_scale_selection(
@@ -1385,6 +1506,7 @@ pub fn apply_mirror_or_copy_selection(
             plane_pt_local,
             DVec3::new(-1.0, 1.0, 1.0),
             Some(unit_n),
+            None,
         );
     }
 
@@ -2554,6 +2676,7 @@ pub fn apply_move_or_copy_selection(
     let mut new_graph = TopologicalGraph::new();
     new_graph.guide_lines = graph.guide_lines.clone();
     new_graph.guide_points = graph.guide_points.clone();
+    new_graph.dimensions = graph.dimensions.clone();
     let mut soft_segments: Vec<(DVec3, DVec3)> = Vec::new();
     let mut user_hidden_segments: Vec<(DVec3, DVec3)> = Vec::new();
 
@@ -2618,6 +2741,7 @@ pub fn apply_move_or_copy_selection(
     }
 
     rebuild_faces(&mut new_graph);
+    transfer_materials(graph, &mut new_graph, post_pos);
     *graph = new_graph;
 
     // Conservar seleccionadas las aristas o vértices movidos en su nueva posición
@@ -4264,6 +4388,51 @@ pub fn orient_connected_faces(graph: &mut TopologicalGraph, seed_face_id: FaceId
         return 0;
     }
     let current_eff_flips = crate::mesher::compute_face_effective_flips(graph);
+    orient_component(graph, seed_face_id, &current_eff_flips, &mut BTreeSet::new(), false).0
+}
+
+/// Process each touched component once. Prefer a selected face for open surfaces.
+/// Returns (changes, closed shells, open sheets, ambiguous components skipped).
+pub fn recalculate_normals(
+    graph: &mut TopologicalGraph,
+    selection: &crate::selection::SelectionSet,
+) -> (usize, usize, usize, usize) {
+    let mut seeds: Vec<_> = selection.faces.iter().copied()
+        .filter(|id| graph.faces.contains_key(id)).collect();
+    if selection.faces.is_empty() && selection.edges.is_empty() && selection.vertices.is_empty() {
+        seeds.extend(graph.faces.keys().copied());
+    } else {
+        for (eid, edge) in &graph.edges {
+            if selection.edges.contains(eid) || selection.vertices.contains(&edge.v1)
+                || selection.vertices.contains(&edge.v2) {
+                seeds.extend(edge.adjacent_faces.iter().copied());
+            }
+        }
+    }
+    let current = crate::mesher::compute_face_effective_flips(graph);
+    let mut visited = BTreeSet::new();
+    let (mut changed, mut closed, mut open, mut skipped) = (0, 0, 0, 0);
+    for seed in seeds {
+        if visited.contains(&seed) || !graph.faces.contains_key(&seed) { continue; }
+        let (n, state) = orient_component(graph, seed, &current, &mut visited, true);
+        changed += n;
+        match state {
+            Some(true) => closed += 1,
+            Some(false) => open += 1,
+            None => skipped += 1,
+        }
+    }
+    (changed, closed, open, skipped)
+}
+
+fn orient_component(
+    graph: &mut TopologicalGraph,
+    seed_face_id: FaceId,
+    current_eff_flips: &BTreeMap<FaceId, bool>,
+    visited: &mut BTreeSet<FaceId>,
+    skip_ambiguous: bool,
+) -> (usize, Option<bool>) {
+    let mut ambiguous = false;
     let mut desired_eff_flips: BTreeMap<FaceId, bool> = BTreeMap::new();
     let seed_eff = *current_eff_flips.get(&seed_face_id).unwrap_or(&false);
     desired_eff_flips.insert(seed_face_id, seed_eff);
@@ -4273,6 +4442,7 @@ pub fn orient_connected_faces(graph: &mut TopologicalGraph, seed_face_id: FaceId
     queue.push_back(seed_face_id);
 
     while let Some(curr_fid) = queue.pop_front() {
+        visited.insert(curr_fid);
         let curr_flip = desired_eff_flips[&curr_fid];
         let Some(curr_face) = graph.faces.get(&curr_fid) else {
             continue;
@@ -4292,13 +4462,16 @@ pub fn orient_connected_faces(graph: &mut TopologicalGraph, seed_face_id: FaceId
         for (u, v) in boundary_pairs {
             let key = if u < v { (u, v) } else { (v, u) };
             let Some(&eid) = graph.edge_lookup.get(&key) else {
+                ambiguous = true;
                 continue;
             };
             let Some(edge) = graph.edges.get(&eid) else {
+                ambiguous = true;
                 continue;
             };
             // No atravesar costuras abiertas ni uniones no manifold.
             if edge.adjacent_faces.len() != 2 {
+                ambiguous |= edge.adjacent_faces.len() != 1;
                 closed = false;
                 continue;
             }
@@ -4307,20 +4480,23 @@ pub fn orient_connected_faces(graph: &mut TopologicalGraph, seed_face_id: FaceId
             } else {
                 edge.adjacent_faces[0]
             };
-            if desired_eff_flips.contains_key(&nb_fid) {
-                continue;
-            }
             let (Some(fa), Some(fb)) = (graph.faces.get(&curr_fid), graph.faces.get(&nb_fid)) else {
+                ambiguous = true;
                 continue;
             };
             let (Some(raw_a), Some(raw_b)) = (
                 find_raw_directed_edge_in_face(fa, u, v),
                 find_raw_directed_edge_in_face(fb, u, v),
             ) else {
+                ambiguous = true;
                 continue;
             };
             let eff_dir_a = raw_a ^ curr_flip;
             let want_flip_b = raw_b ^ (!eff_dir_a);
+            if let Some(&previous) = desired_eff_flips.get(&nb_fid) {
+                ambiguous |= previous != want_flip_b;
+                continue;
+            }
             desired_eff_flips.insert(nb_fid, want_flip_b);
             queue.push_back(nb_fid);
         }
@@ -4337,12 +4513,16 @@ pub fn orient_connected_faces(graph: &mut TopologicalGraph, seed_face_id: FaceId
                 volume6 += a.dot(b.cross(c)) * if flip { -1.0 } else { 1.0 };
             }
         }
+        if !volume6.is_finite() || volume6.abs() <= crate::topology::EPSILON.powi(3) {
+            ambiguous = true;
+        }
         if volume6 < 0.0 {
             for flip in desired_eff_flips.values_mut() {
                 *flip = !*flip;
             }
         }
     }
+    if ambiguous && skip_ambiguous { return (0, None); }
     let mut adjusted = 0usize;
     for (fid, want_flip) in desired_eff_flips {
         let curr_flip = *current_eff_flips.get(&fid).unwrap_or(&false);
@@ -4356,7 +4536,7 @@ pub fn orient_connected_faces(graph: &mut TopologicalGraph, seed_face_id: FaceId
             }
         }
     }
-    adjusted
+    (adjusted, Some(closed))
 }
 
 /// Restaura todas las aristas ocultas (`USER_HIDDEN`) del grafo a visibles
@@ -6253,6 +6433,7 @@ mod tests {
             DVec3::new(2.0, 2.0, 3.0),
             DVec3::splat(0.5),
             None,
+            None,
         );
         assert!(prev.len() >= 16);
 
@@ -6261,6 +6442,7 @@ mod tests {
             &mut sel,
             DVec3::new(2.0, 2.0, 3.0),
             DVec3::splat(0.5),
+            None,
             None,
         )
         .expect("scale roof into frustum");
@@ -6405,6 +6587,7 @@ mod tests {
             &mut sel,
             DVec3::new(2.5, 2.0, 1.5),
             DVec3::new(-1.0, 1.0, 1.0),
+            None,
             None,
         )
         .expect("mirror -1 along X");
@@ -6738,5 +6921,146 @@ mod tests {
         let (min, max) = graph_bounds_local(&g).unwrap();
         assert!((min[2] + 0.75).abs() < 1e-6 && max[2].abs() < 1e-6);
         assert!(crate::booleans::compute_solid_info(&g).0);
+    }
+}
+
+
+#[cfg(test)]
+mod flatten_tests {
+    use super::*;
+
+    #[test]
+    fn zero_projects_to_a_plane_and_preserves_a_single_edge_on_failure() {
+        let mut graph = TopologicalGraph::new();
+        graph.add_sticky_segment_full(DVec3::ZERO, DVec3::Z, true, false, false);
+        let mut sel = SelectionSet::default();
+        sel.edges.extend(graph.edges.keys().copied());
+        assert!(apply_scale_selection(&mut graph, &mut sel, DVec3::ZERO, DVec3::ZERO, None, None).is_err());
+        assert_eq!(graph.edges.len(), 1);
+        assert_eq!(sel.edges.len(), 1);
+        let p = DVec3::new(2., 3., 9.);
+        assert_eq!(scale_point_around_pivot(p, DVec3::ONE, DVec3::ZERO, None, None), DVec3::new(2., 3., 1.));
+        assert_eq!(scale_point_around_pivot(p, DVec3::ONE, DVec3::ZERO, Some(DVec3::X), None), DVec3::new(1., 3., 9.));
+    }
+
+    fn k10_sheared_matrix() -> DMat4 {
+        let p_rot = DQuat::from_euler(glam::EulerRot::XYZ, 0.4, 0.1, 0.8);
+        let p_mat = DMat4::from_scale_rotation_translation(DVec3::new(2.0, 0.5, 3.0), p_rot, DVec3::ZERO);
+        let c_rot = DQuat::from_euler(glam::EulerRot::XYZ, 0.0, 0.5, 0.25);
+        let c_mat = DMat4::from_scale_rotation_translation(DVec3::new(1.7, 0.65, 1.0), c_rot, DVec3::ZERO);
+        p_mat * c_mat
+    }
+
+    #[test]
+    fn test_measure_world_spans_sheared_and_oblique() {
+        let m = k10_sheared_matrix();
+        let mut g = TopologicalGraph::new();
+        add_sticky_polyline(
+            &mut g,
+            &[
+                DVec3::new(0.0, 0.0, 0.0),
+                DVec3::new(2.0, 0.2, 0.3),
+                DVec3::new(0.6, 1.4, 1.2),
+            ],
+            true,
+            false,
+        );
+        let e1 = (m.transform_point3(DVec3::new(2.0, 0.2, 0.3)) - m.transform_point3(DVec3::ZERO)).normalize();
+        let e2 = (m.transform_point3(DVec3::new(0.6, 1.4, 1.2)) - m.transform_point3(DVec3::ZERO)).normalize();
+        let n = e1.cross(e2).normalize();
+        let spans = measure_world_spans_in_graph(&g, None, m, &[e1, e2, n, DVec3::ZERO]).unwrap();
+        let wpts: Vec<DVec3> = g.vertices.values().map(|&p| m.transform_point3(p)).collect();
+        for (idx, u) in [e1, e2, n].into_iter().enumerate() {
+            let lo = wpts.iter().map(|p| p.dot(u)).fold(f64::INFINITY, f64::min);
+            let hi = wpts.iter().map(|p| p.dot(u)).fold(f64::NEG_INFINITY, f64::max);
+            assert!((spans[idx].0 - lo).abs() < 1e-10 && (spans[idx].1 - hi).abs() < 1e-10);
+        }
+        assert!((spans[2].1 - spans[2].0).abs() < 1e-10);
+        assert_eq!(spans[3], (0.0, 0.0));
+
+        // Selección parcial: solo un vértice -> extensión cero en cualquier dirección
+        let mut sel = SelectionSet::default();
+        sel.vertices.insert(*g.vertices.keys().next().unwrap());
+        let p_spans = measure_world_spans_in_graph(&g, Some(&sel), m, &[e1]).unwrap();
+        assert!((p_spans[0].1 - p_spans[0].0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn test_scale_selection_linear_local_pullback_sheared() {
+        let m = k10_sheared_matrix();
+        let a = DMat3::from_cols(
+            m.x_axis.truncate(),
+            m.y_axis.truncate(),
+            m.z_axis.truncate(),
+        );
+        let a_inv = a.inverse();
+        let xw = (a * DVec3::new(1.0, 1.0, 0.0)).normalize();
+        let y_raw = a * DVec3::new(-1.0, 1.0, 0.0);
+        let yw = (y_raw - xw * y_raw.dot(xw)).normalize();
+        let zw = xw.cross(yw).normalize();
+        let r = DMat3::from_cols(xw, yw, zw);
+
+        let make_box = || {
+            let mut g = TopologicalGraph::new();
+            add_sticky_polyline(
+                &mut g,
+                &[
+                    DVec3::new(0.0, 0.0, 0.0),
+                    DVec3::new(2.0, 0.0, 0.0),
+                    DVec3::new(2.0, 1.0, 0.0),
+                    DVec3::new(0.0, 1.0, 0.0),
+                ],
+                true,
+                false,
+            );
+            let f0 = *g.faces.keys().next().unwrap();
+            push_pull_face(&mut g, f0, 1.5).unwrap();
+            let mut sel = SelectionSet::default();
+            sel.faces.extend(g.faces.keys().copied());
+            sel.edges.extend(g.edges.keys().copied());
+            (g, sel)
+        };
+
+        // 1. Dirección CUSTOM (xw): escala exacta a 1.5 m, espejo -1, y aplanado s=0
+        for (target_opt, factor_opt) in [(Some(1.5), None), (None, Some(-1.0)), (None, Some(0.0))] {
+            let (mut g, mut sel) = make_box();
+            let pivot = selection_centroid_local(&g, &sel).unwrap();
+            let orig_spans = measure_world_spans_in_graph(&g, Some(&sel), m, &[xw, yw, zw]).unwrap();
+            let orig_x = orig_spans[0].1 - orig_spans[0].0;
+            let orig_y = orig_spans[1].1 - orig_spans[1].0;
+            let orig_z = orig_spans[2].1 - orig_spans[2].0;
+            let s = target_opt.map(|t| t / orig_x).unwrap_or_else(|| factor_opt.unwrap());
+            let m_w = DMat3::IDENTITY + DMat3::from_cols(xw * xw.x, xw * xw.y, xw * xw.z) * (s - 1.0);
+            let l_loc = a_inv * m_w * a;
+            let prev = preview_scale_selection_lines(&g, &sel, pivot, DVec3::splat(s), None, Some(l_loc));
+            assert!(!prev.is_empty());
+            apply_scale_selection(&mut g, &mut sel, pivot, DVec3::splat(s), None, Some(l_loc)).unwrap();
+            let new_spans = measure_world_spans_in_graph(&g, None, m, &[xw, yw, zw]).unwrap();
+            let expect_x = target_opt.unwrap_or(orig_x * s.abs());
+            assert!((new_spans[0].1 - new_spans[0].0 - expect_x).abs() < 1e-6);
+            assert!((new_spans[1].1 - new_spans[1].0 - orig_y).abs() < 1e-6);
+            assert!((new_spans[2].1 - new_spans[2].0 - orig_z).abs() < 1e-6);
+            for pt in prev {
+                let pv = DVec3::new(pt[0] as f64, pt[1] as f64, pt[2] as f64);
+                assert!(g.vertices.values().any(|&v| v.distance(pv) < 1e-4));
+            }
+        }
+
+        // 2. Marco Sketch Axes: escalado en plano XY a 0.5x dejando Z invariante
+        let (mut g, mut sel) = make_box();
+        let pivot = selection_centroid_local(&g, &sel).unwrap();
+        let orig_spans = measure_world_spans_in_graph(&g, Some(&sel), m, &[xw, yw, zw]).unwrap();
+        let m_w = r * DMat3::from_diagonal(DVec3::new(0.5, 0.5, 1.0)) * r.transpose();
+        let l_loc = a_inv * m_w * a;
+        let prev = preview_scale_selection_lines(&g, &sel, pivot, DVec3::new(0.5, 0.5, 1.0), None, Some(l_loc));
+        apply_scale_selection(&mut g, &mut sel, pivot, DVec3::new(0.5, 0.5, 1.0), None, Some(l_loc)).unwrap();
+        let new_spans = measure_world_spans_in_graph(&g, None, m, &[xw, yw, zw]).unwrap();
+        assert!((new_spans[0].1 - new_spans[0].0 - (orig_spans[0].1 - orig_spans[0].0) * 0.5).abs() < 1e-6);
+        assert!((new_spans[1].1 - new_spans[1].0 - (orig_spans[1].1 - orig_spans[1].0) * 0.5).abs() < 1e-6);
+        assert!((new_spans[2].1 - new_spans[2].0 - (orig_spans[2].1 - orig_spans[2].0)).abs() < 1e-6);
+        for pt in prev {
+            let pv = DVec3::new(pt[0] as f64, pt[1] as f64, pt[2] as f64);
+            assert!(g.vertices.values().any(|&v| v.distance(pv) < 1e-4));
+        }
     }
 }

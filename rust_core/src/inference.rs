@@ -14,6 +14,7 @@ pub mod snap_flags {
     pub const PERPENDICULAR: u32 = 1 << 4;
     pub const AXIS: u32 = 1 << 5;
     pub const GUIDES: u32 = 1 << 6;
+    pub const EDIT_HIDDEN: u32 = 1 << 7;
 }
 
 #[derive(Debug, Clone)]
@@ -159,6 +160,8 @@ pub struct SnapResult {
     pub curve_center_world: [f64; 3],
     pub hit_existing_vertex: bool,
     pub label: String,
+    /// Orthonormal world axes of the CAD face under the first rectangle click.
+    pub rectangle_axes: Option<[[f64; 3]; 3]>,
 }
 
 impl Default for SnapResult {
@@ -180,6 +183,7 @@ impl Default for SnapResult {
             curve_center_world: [0.0; 3],
             hit_existing_vertex: false,
             label: String::new(),
+            rectangle_axes: None,
         }
     }
 }
@@ -199,7 +203,7 @@ pub struct SnapQueryParams {
     pub hover_refs: Vec<DVec3>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 struct PointCandidate {
     world_pos: DVec3,
     px_dist: f64,
@@ -524,10 +528,81 @@ pub fn solve_snap_query(
 }
 
 pub fn solve_snap_multi(targets: &[SceneSnapTarget<'_>], params: &SnapQueryParams) -> SnapResult {
+    solve_candidates(targets, params, false, None)
+}
+
+/// On hover and first click, find the frontmost CAD surface before ranking
+/// magnets. While dragging, reuse the support plane chosen on press.
+pub fn solve_rectangle(
+    targets: &[SceneSnapTarget<'_>],
+    mut p: SnapQueryParams,
+    plane: Option<[[f64; 3]; 2]>,
+) -> SnapResult {
+    let mut support = plane.map(|[o, n]| (DVec3::from_array(o), DVec3::from_array(n).normalize_or_zero()));
+    let mut axes = None;
+    if support.is_none() && p.snap_mask & snap_flags::ON_FACE != 0 {
+        let mut depth = f64::INFINITY;
+        for target in targets {
+            let m = target.model_matrix;
+            let Some((t, face, hit)) = crate::operations::nearest_face_hit(
+                target.graph, p.ray_origin, p.ray_dir, m,
+            ) else {
+                continue;
+            };
+            if t >= depth {
+                continue;
+            }
+            let u = m.transform_vector3(face.basis_u).normalize_or_zero();
+            // Tangent cross product also handles non-uniform scale and shear.
+            let mut n = u.cross(m.transform_vector3(face.basis_v)).normalize_or_zero();
+            if n.length_squared() < 0.9 {
+                continue;
+            }
+            if n.dot(p.ray_dir) > 0. {
+                n = -n;
+            }
+            depth = t;
+            support = Some((m.transform_point3(hit), n));
+            axes = Some([u.to_array(), n.cross(u).to_array(), n.to_array()]);
+        }
+    }
+    p.start_world = None;
+    p.locked_axis = 0;
+    p.hover_refs.clear();
+    p.snap_mask &= !snap_flags::ON_FACE;
+    if p.snap_radius_px <= 0. {
+        p.snap_mask = 0;
+    }
+    let candidates = if p.snap_mask == 0 { &[][..] } else { targets };
+    let mut hit = solve_candidates(candidates, &p, true, support);
+    if let Some((o, n)) = support {
+        if hit.valid {
+            let pos = DVec3::from_array(hit.world_pos);
+            hit.world_pos = (pos - n * (pos - o).dot(n)).to_array();
+        }
+    }
+    hit.rectangle_axes = axes;
+    hit
+}
+
+fn solve_candidates(
+    targets: &[SceneSnapTarget<'_>],
+    params: &SnapQueryParams,
+    rectangle: bool,
+    support: Option<(DVec3, DVec3)>,
+) -> SnapResult {
     let r_endpoint = params.snap_radius_px;
-    let r_midpoint = (params.snap_radius_px - 1.0).max(6.0);
+    let r_midpoint = if rectangle {
+        r_endpoint * 0.8
+    } else {
+        (r_endpoint - 1.0).max(6.0)
+    };
     let r_perp = params.snap_radius_px;
-    let r_edge = (params.snap_radius_px - 2.0).max(5.0);
+    let r_edge = if rectangle {
+        r_endpoint * 0.5
+    } else {
+        (r_endpoint - 2.0).max(5.0)
+    };
     let r_axis = (params.snap_radius_px * 0.75).clamp(7.0, 12.0);
 
     let is_same_as_start = |pt: DVec3| -> bool {
@@ -536,6 +611,12 @@ pub fn solve_snap_multi(targets: &[SceneSnapTarget<'_>], params: &SnapQueryParam
         } else {
             false
         }
+    };
+    // Test each candidate *before* updating best_*. An invisible endpoint
+    // directly under the cursor must not displace a nearby coplanar endpoint.
+    let reject_point = |pt: DVec3| -> bool {
+        is_same_as_start(pt)
+            || support.is_some_and(|(o, n)| (pt - o).dot(n).abs() > 10. * EPSILON)
     };
 
     let mut best_endpoint: Option<PointCandidate> = None;
@@ -562,7 +643,7 @@ pub fn solve_snap_multi(targets: &[SceneSnapTarget<'_>], params: &SnapQueryParam
         {
             for &cc_loc in &target.index.curve_centers {
                 let cc_w = target.model_matrix.transform_point3(cc_loc);
-                if is_same_as_start(cc_w) {
+                if reject_point(cc_w) {
                     continue;
                 }
                 if let Some(px) = project_world_to_px(&params.view_proj, params.viewport, cc_w) {
@@ -590,7 +671,7 @@ pub fn solve_snap_multi(targets: &[SceneSnapTarget<'_>], params: &SnapQueryParam
         if guides_enabled {
             for gp in &target.graph.guide_points {
                 let gp_w = target.model_matrix.transform_point3(gp.pos);
-                if is_same_as_start(gp_w) {
+                if reject_point(gp_w) {
                     continue;
                 }
                 if let Some(px) = project_world_to_px(&params.view_proj, params.viewport, gp_w) {
@@ -655,7 +736,7 @@ pub fn solve_snap_multi(targets: &[SceneSnapTarget<'_>], params: &SnapQueryParam
                 if let Some((_, pt_gl)) =
                     closest_point_on_line_to_ray(go_w, gd_w, params.ray_origin, params.ray_dir)
                 {
-                    if !is_same_as_start(pt_gl) {
+                    if !reject_point(pt_gl) {
                         if let Some(px) =
                             project_world_to_px(&params.view_proj, params.viewport, pt_gl)
                         {
@@ -686,9 +767,25 @@ pub fn solve_snap_multi(targets: &[SceneSnapTarget<'_>], params: &SnapQueryParam
         }
 
         let selector = build_local_ray_cone(params, target.model_matrix);
+        let include_hidden = target.is_active_editable && params.snap_mask & snap_flags::EDIT_HIDDEN != 0;
         for edge in target.index.tree.locate_with_selection_function(selector) {
+            if rectangle && !include_hidden {
+                use crate::topology::edge_flags;
+                let flags = target.graph.edges[&edge.edge_id].flags;
+                if flags & (edge_flags::USER_HIDDEN | edge_flags::SOFT) != 0 {
+                    continue;
+                }
+            }
             let p1_w = target.model_matrix.transform_point3(edge.p1);
             let p2_w = target.model_matrix.transform_point3(edge.p2);
+            if let Some((o, n)) = support {
+                // Skip entire rear segments before forming pairwise intersections.
+                let a = (p1_w - o).dot(n);
+                let b = (p2_w - o).dot(n);
+                if a.min(b) > 10. * EPSILON || a.max(b) < -10. * EPSILON {
+                    continue;
+                }
+            }
             let cc_w = edge
                 .curve_center
                 .map(|c| target.model_matrix.transform_point3(c));
@@ -697,7 +794,7 @@ pub fn solve_snap_multi(targets: &[SceneSnapTarget<'_>], params: &SnapQueryParam
             // 1. Endpoints (prioriza levemente vértices del modelo activo si están a igual distancia)
             if (params.snap_mask & snap_flags::ENDPOINT) != 0 {
                 for &v_w in &[p1_w, p2_w] {
-                    if is_same_as_start(v_w) {
+                    if reject_point(v_w) {
                         continue;
                     }
                     if let Some(px) = project_world_to_px(&params.view_proj, params.viewport, v_w) {
@@ -748,7 +845,7 @@ pub fn solve_snap_multi(targets: &[SceneSnapTarget<'_>], params: &SnapQueryParam
             // 2. Midpoint
             if (params.snap_mask & snap_flags::MIDPOINT) != 0 {
                 let mid_w = (p1_w + p2_w) * 0.5;
-                if !is_same_as_start(mid_w) {
+                if !reject_point(mid_w) {
                     if let Some(px) = project_world_to_px(&params.view_proj, params.viewport, mid_w)
                     {
                         let d = px.distance(params.mouse_px);
@@ -813,7 +910,7 @@ pub fn solve_snap_multi(targets: &[SceneSnapTarget<'_>], params: &SnapQueryParam
                     params.ray_origin,
                     params.ray_dir,
                 );
-                if !is_same_as_start(pt_edge) {
+                if !reject_point(pt_edge) {
                     if let Some(px) =
                         project_world_to_px(&params.view_proj, params.viewport, pt_edge)
                     {
@@ -845,7 +942,7 @@ pub fn solve_snap_multi(targets: &[SceneSnapTarget<'_>], params: &SnapQueryParam
 
     // Intersecciones 3D: Guía × Guía, Guía × Arista y Arista × Arista (`INTERSECTION`)
     let mut consider_intersection = |ix: DVec3| {
-        if is_same_as_start(ix) {
+        if reject_point(ix) {
             return;
         }
         if let Some(px) = project_world_to_px(&params.view_proj, params.viewport, ix) {
@@ -894,7 +991,7 @@ pub fn solve_snap_multi(targets: &[SceneSnapTarget<'_>], params: &SnapQueryParam
     // Snap al Origen (0, 0, 0) si Endpoint está activo y no hay un Endpoint real encima
     if (params.snap_mask & snap_flags::ENDPOINT) != 0 && best_endpoint.is_none() {
         let origin_w = params.model_matrix.transform_point3(DVec3::ZERO);
-        if !is_same_as_start(origin_w) {
+        if !reject_point(origin_w) {
             if let Some(px) = project_world_to_px(&params.view_proj, params.viewport, origin_w) {
                 let d = px.distance(params.mouse_px);
                 if d <= r_endpoint * 0.85 {
@@ -965,6 +1062,40 @@ pub fn solve_snap_multi(targets: &[SceneSnapTarget<'_>], params: &SnapQueryParam
     let infer_axis = |start_opt: Option<DVec3>, target: DVec3| -> i32 {
         infer_aligned_axis_in_frame(&params.model_matrix, start_opt, target)
     };
+
+    if rectangle {
+        // Prefer exact points, but never jump several pixels off a closer edge.
+        let mut best = top_point;
+        for item in [best_midpoint, best_on_edge.map(|e| e.0), best_on_guide.map(|g| g.0)]
+            .into_iter()
+            .flatten()
+        {
+            if best.as_ref().map_or(true, |b| item.px_dist + 1.5 < b.px_dist) {
+                best = Some(item);
+            }
+        }
+        if let Some(candidate) = best {
+            return make_from_cand(candidate, 0);
+        }
+        if let Some((origin, normal)) = support {
+            let denom = normal.dot(params.ray_dir);
+            if denom.abs() < 1e-6 {
+                return SnapResult::default();
+            }
+            let t = (origin - params.ray_origin).dot(normal) / denom;
+            if !t.is_finite() || t < 0. {
+                return SnapResult::default();
+            }
+            return SnapResult {
+                valid: true,
+                world_pos: (params.ray_origin + params.ray_dir * t).to_array(),
+                snap_kind: "ON_FACE".into(),
+                label: "Sobre cara".into(),
+                ..Default::default()
+            };
+        }
+        // No face or magnet at the first click. Use the usual free-plane fallback.
+    }
 
     // =========================================================================
     // CASO A0: Plano 2D bloqueado (`Shift + X/Y/Z` estilo Blender: `-1` = YZ, `-2` = XZ, `-3` = XY)
@@ -1466,7 +1597,7 @@ pub fn solve_snap_multi(targets: &[SceneSnapTarget<'_>], params: &SnapQueryParam
     }
 
     // Caso C3: Inferencia de Extensión colineal de aristas existentes (`EXTENSION` en Magenta)
-    if (params.snap_mask & snap_flags::ON_EDGE) != 0 {
+    if !rectangle && (params.snap_mask & snap_flags::ON_EDGE) != 0 {
         let mut ext_source_edges: Vec<(DVec3, DVec3)> = candidate_world_edges.clone();
         for target in targets {
             if target.graph.edges.len() <= 512 {
@@ -1658,6 +1789,190 @@ fn infer_aligned_axis_in_frame(frame: &DMat4, start_opt: Option<DVec3>, target: 
     }
 }
 
+/// Strict drawing plane. Reuse the scene's snap priorities, including guides
+/// and closed groups, but never allow a face behind the cursor to set depth.
+pub fn solve_on_plane(targets: &[SceneSnapTarget<'_>], mut p: SnapQueryParams) -> SnapResult {
+    let frame = p.model_matrix;
+    let origin = frame.w_axis.truncate();
+    let n = frame.z_axis.truncate().normalize_or_zero();
+    if !frame.is_finite() || n.length_squared() < 0.9 {
+        return SnapResult::default();
+    }
+    let flatten = |v: DVec3| v - n * v.dot(n);
+    let project = |pt: DVec3| origin + flatten(pt - origin);
+    p.start_world = p.start_world.map(project);
+    p.hover_refs.iter_mut().for_each(|v| *v = project(*v));
+    p.custom_axis_dir = p
+        .custom_axis_dir
+        .map(|v| flatten(v).normalize_or_zero())
+        .filter(|v| v.length_squared() > 0.9);
+    p.locked_axis = match p.locked_axis {
+        -1 => 2,
+        -2 => 1,
+        1 | 2 => p.locked_axis,
+        4 if p.custom_axis_dir.is_some() => 4,
+        _ => 0,
+    };
+    p.snap_mask &= !snap_flags::ON_FACE;
+    let mut hit = solve_snap_multi(targets, &p);
+    let screen_dist = |x| {
+        project_world_to_px(&p.view_proj, p.viewport, x)
+            .map_or(f64::INFINITY, |px| px.distance(p.mouse_px))
+    };
+    // Do not accept the free solver's vertical fallback when looking along
+    // the plane. A real point can still serve as a projected reference.
+    if !hit.valid
+        || hit.snap_kind == "NONE"
+        || hit.axis == 3 && matches!(hit.snap_kind.as_str(), "AXIS" | "FROM_POINT")
+    {
+        let denom = n.dot(p.ray_dir);
+        if denom.abs() < 1e-6 {
+            return SnapResult::default();
+        }
+        let t = (origin - p.ray_origin).dot(n) / denom;
+        if t <= 0. || !t.is_finite() {
+            return SnapResult::default();
+        }
+        let point = project(p.ray_origin + p.ray_dir * t);
+        hit = SnapResult {
+            valid: true,
+            world_pos: point.to_array(),
+            snap_kind: "PLANE".into(),
+            label: "Plano de trabajo".into(),
+            ..Default::default()
+        };
+        if let Some(start) = p.start_world {
+            if p.snap_mask & snap_flags::AXIS != 0 && screen_dist(start) > 6. {
+                let mut radius = (p.snap_radius_px * 0.75).clamp(7., 12.);
+                for axis in [1, 2] {
+                    let u = axis_unit_vec_from_frame(&frame, axis).unwrap();
+                    let q = start + u * (point - start).dot(u);
+                    let d = screen_dist(q);
+                    if d < radius {
+                        radius = d;
+                        hit.axis = axis;
+                        hit.world_pos = q.to_array();
+                        hit.snap_kind = "AXIS".into();
+                        hit.label = axis_label(axis).into();
+                    }
+                }
+            }
+        }
+    }
+    let raw = DVec3::from_array(hit.world_pos);
+    let mut q = project(raw);
+    let mut crossing = false;
+    if hit.has_edge_dir {
+        let a = DVec3::from_array(hit.edge_p1);
+        let b = DVec3::from_array(hit.edge_p2);
+        let dz = (b - a).dot(n);
+        if hit.snap_kind == "ON_EDGE" && dz.abs() > EPSILON {
+            let s = (origin - a).dot(n) / dz;
+            if (0.0..=1.0).contains(&s) && screen_dist(a + (b - a) * s) <= p.snap_radius_px {
+                q = project(a + (b - a) * s);
+                hit.snap_kind = "INTERSECTION".into();
+                crossing = true;
+                hit.label = "Intersección con plano".into();
+            }
+        }
+        hit.edge_p1 = project(a).to_array();
+        hit.edge_p2 = project(b).to_array();
+        hit.has_edge_dir = flatten(b - a).length() > EPSILON;
+    }
+    if let (Some(start), Some((u, code))) = (p.start_world, resolve_locked_axis_dir(&p)) {
+        q = start + u * (q - start).dot(u);
+        hit.axis = code;
+    } else if hit.axis == 3 {
+        hit.axis = 0;
+    }
+    if !q.is_finite() {
+        return SnapResult::default();
+    }
+    if q.distance(raw) > EPSILON && !crossing {
+        hit.has_guide_pt = true;
+        hit.guide_pt = raw.to_array();
+        hit.guide_axis2 = 3;
+        hit.hit_existing_vertex = false;
+        hit.label = format!("Proyección · {}", hit.label);
+    }
+    hit.world_pos = q.to_array();
+    hit
+}
+
+#[cfg(test)]
+mod plane_tests {
+    use super::*;
+    fn query() -> SnapQueryParams {
+        SnapQueryParams {
+            ray_origin: DVec3::new(0.5, 0.2, 4.),
+            ray_dir: -DVec3::Z,
+            model_matrix: DMat4::from_rotation_x(0.5),
+            view_proj: DMat4::IDENTITY,
+            viewport: DVec2::splat(1000.),
+            mouse_px: DVec2::new(750., 600.),
+            start_world: None,
+            locked_axis: 0,
+            custom_axis_dir: None,
+            snap_mask: 0,
+            snap_radius_px: 12.,
+            hover_refs: vec![],
+        }
+    }
+    #[test]
+    fn tilted_plane_and_parallel_ray() {
+        let mut p = query();
+        let n = p.model_matrix.z_axis.truncate();
+        let hit = solve_on_plane(&[], query());
+        assert!(hit.valid && n.dot(DVec3::from_array(hit.world_pos)).abs() < 1e-12);
+        assert!((hit.world_pos[2] - 0.2 * 0.5_f64.tan()).abs() < 1e-12);
+        p.ray_dir = DVec3::X;
+        p.start_world = Some(DVec3::ZERO);
+        assert!(!solve_on_plane(&[], p).valid);
+    }
+    #[test]
+    fn axis_and_diagonal_locks_stay_in_plane() {
+        for lock in [1, 2, 3, -1, -2, -3, 4] {
+            let mut p = query();
+            let n = p.model_matrix.z_axis.truncate();
+            p.locked_axis = lock;
+            p.start_world = Some(DVec3::ZERO);
+            if lock == 4 {
+                p.custom_axis_dir = Some(DVec3::ONE);
+            }
+            let hit = solve_on_plane(&[], p);
+            let q = DVec3::from_array(hit.world_pos);
+            assert!(hit.valid && n.dot(q).abs() < 1e-12);
+            if lock == 1 || lock == -2 {
+                assert!(q.y.abs() < 1e-12);
+            }
+            if lock == 2 || lock == -1 {
+                assert!(q.x.abs() < 1e-12);
+            }
+        }
+    }
+    #[test]
+    fn projected_guide_keeps_the_original_reference() {
+        let mut g = TopologicalGraph::new();
+        let pt = DVec3::new(0.5, 0.2, 2.);
+        g.add_guide_point(pt, None);
+        let idx = SnapSpatialIndex::build(&g, 0);
+        let target = SceneSnapTarget {
+            graph: &g,
+            index: &idx,
+            model_matrix: DMat4::IDENTITY,
+            is_active_editable: false,
+        };
+        let mut p = query();
+        let n = p.model_matrix.z_axis.truncate();
+        p.snap_mask = snap_flags::GUIDES;
+        let hit = solve_on_plane(&[target], p);
+        assert_eq!(hit.snap_kind, "GUIDE_POINT");
+        assert!(hit.has_guide_pt && !hit.hit_existing_vertex);
+        assert_eq!(hit.guide_pt, pt.to_array());
+        assert!(n.dot(DVec3::from_array(hit.world_pos)).abs() < 1e-12);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1692,6 +2007,67 @@ mod tests {
                 | snap_flags::GUIDES,
             snap_radius_px: 14.0,
             hover_refs: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn rectangle_prefers_front_support_over_rear_snaps() {
+        let mut g = TopologicalGraph::new();
+        crate::operations::add_sticky_polyline(
+            &mut g,
+            &[
+                DVec3::new(-4., -4., 1.), DVec3::new(4., -4., 1.),
+                DVec3::new(4., 4., 1.), DVec3::new(-4., 4., 1.),
+            ],
+            true, false,
+        );
+        g.add_sticky_segment(DVec3::new(1., 1., 0.), DVec3::new(2., 1., 0.));
+        g.add_guide_point(DVec3::new(1., 1., -1.), None);
+        g.add_guide_point(DVec3::new(1.08, 1., 1.), None);
+        let idx = SnapSpatialIndex::build(&g, 1);
+        let targets = [SceneSnapTarget {
+            graph: &g, index: &idx, model_matrix: DMat4::IDENTITY, is_active_editable: true,
+        }];
+        let query = |radius| {
+            let mut p = make_top_down_ortho_params(DVec2::splat(550.), None);
+            p.snap_mask |= snap_flags::ON_FACE;
+            p.snap_radius_px = radius;
+            p
+        };
+        assert_eq!(solve_snap_multi(&targets, &query(14.)).snap_kind, "ENDPOINT");
+        let hit = solve_rectangle(&targets, query(6.), None);
+        assert_eq!(hit.snap_kind, "GUIDE_POINT");
+        assert_eq!(hit.world_pos, [1.08, 1., 1.]);
+        for radius in [0., 3.] {
+            let hit = solve_rectangle(&targets, query(radius), None);
+            assert_eq!(hit.snap_kind, "ON_FACE");
+            assert!(hit.rectangle_axes.is_some());
+            assert!(DVec3::from_array(hit.world_pos).distance(DVec3::ONE) < 1e-8);
+        }
+    }
+
+    #[test]
+    fn rectangle_respects_hidden_edit_scope_and_plane() {
+        let mut g = TopologicalGraph::new();
+        g.add_sticky_segment(DVec3::new(1., 1., 2.), DVec3::new(3., 1., 2.));
+        for flag in [crate::topology::edge_flags::USER_HIDDEN, crate::topology::edge_flags::SOFT] {
+            g.edges.values_mut().next().unwrap().flags = flag;
+            let idx = SnapSpatialIndex::build(&g, 1);
+            let mut targets = [SceneSnapTarget {
+                graph: &g, index: &idx, model_matrix: DMat4::IDENTITY, is_active_editable: true,
+            }];
+            let query = |edit: bool| {
+                let mut p = make_top_down_ortho_params(DVec2::splat(550.), None);
+                if edit { p.snap_mask |= snap_flags::EDIT_HIDDEN; }
+                p
+            };
+            let plane = Some([[0., 0., 2.], [0., 0., 1.]]);
+            assert_eq!(solve_rectangle(&targets, query(false), plane).snap_kind, "ON_FACE");
+            assert_eq!(solve_rectangle(&targets, query(true), plane).snap_kind, "ENDPOINT");
+            targets[0].is_active_editable = false;
+            assert_eq!(solve_rectangle(&targets, query(true), plane).snap_kind, "ON_FACE");
+            let parallel = Some([[0., 0., 0.], [1., 0., 0.]]);
+            assert!(!solve_rectangle(&targets, query(false), parallel).valid);
         }
     }
 
