@@ -24,10 +24,10 @@ def main():
         assert len(cls_names) == len(set(cls_names)), f"Clases duplicadas en {fname}: {cls_names}"
         assert len(fn_names) == len(set(fn_names)), f"Funciones duplicadas en {fname}: {fn_names}"
 
-    print("=== [TEST 1] Regresión v1.4.0 (28 herramientas + 98 clases) ===")
+    print("=== [TEST 1] Regresión v1.4.0 (28 herramientas + 100 clases) ===")
     blender_addon.register()
     assert len(blender_addon.TOOLS) == 28, f"Esperaba 28 herramientas, obtuvo {len(blender_addon.TOOLS)}"
-    assert len(blender_addon.CLASSES) == 98, f"Esperaba 98 clases, obtuvo {len(blender_addon.CLASSES)}"
+    assert len(blender_addon.CLASSES) == 100, f"Esperaba 100 clases, obtuvo {len(blender_addon.CLASSES)}"
     ident = modal_tools._mat4_to_cols_array(Matrix.Identity(4))
 
     print("=== [TEST 2] Lápiz sobre arista SOFT vuelve la línea HARD visible y separa la cara plana de la curva ===")

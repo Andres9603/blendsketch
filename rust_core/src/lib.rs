@@ -156,6 +156,23 @@ impl SketchKernel {
         Ok(id)
     }
 
+    fn import_blender_mesh(
+        &mut self,
+        vertices: Vec<[f64; 3]>,
+        edges: Vec<(u64, u64, bool)>,
+        polygons: Vec<(Vec<u64>, u16)>,
+    ) -> PyResult<u64> {
+        let graph = faces::from_blender(vertices, edges, polygons).map_err(PyValueError::new_err)?;
+        let id = self.next_ctx_id;
+        self.next_ctx_id += 1;
+        self.contexts.insert(id, ContextEntry::new(graph, 1));
+        Ok(id)
+    }
+
+    fn discard_context(&mut self, ctx_id: u64) {
+        self.contexts.remove(&ctx_id);
+    }
+
     fn import_geometry(&mut self, format: &str, data: &str) -> PyResult<u64> {
         let graph = match format {
             "OBJ" => exchange::read_obj(data),

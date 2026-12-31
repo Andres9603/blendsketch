@@ -1,11 +1,11 @@
 # BlendSketch — Plan de Continuación (`next_steps.md`)
 
-> **Base v1.10.17 (L3 y L4 en revisión de fuentes)** · 2026-12-31. Conservar v1.10.14 como referencia.
+> **Base v1.10.18 (L3–L5 en revisión de fuentes)** · 2026-12-31. Conservar v1.10.14 como referencia.
 > Leer [agents.md](agents.md), [progress.md](progress.md) y [render_engine_spec.md](render_engine_spec.md).
 
 ## Nuevo plan prioritario · Fase L (`L1`–`L6`, solicitudes del usuario)
 
-L1 y L2 están completadas. Validar **L3 y L4 con el nuevo núcleo**. Después siguen L5–L6 y las verificaciones anteriores del teclado físico, Fase 3 y Blender 4.2.
+L1 y L2 están completadas. Validar **L3–L5 con el nuevo núcleo**. Después siguen L6 y las verificaciones anteriores del teclado físico, Fase 3 y Blender 4.2.
 
 ### L1 completada (`v1.10.14`) · Limpieza de interfaz, nombres, atajos y entrada a grupos
 - [x] **Quitar prefijo `Sketch `** de los nombres visibles de herramientas (`Bevel`, `Line`, `Move / Array`, etc.) sincronizando `SKETCH_WORKSPACE_TOOL_LABELS` y sus keymaps.
@@ -37,10 +37,15 @@ Cambios implementados en las fuentes. Lista pendiente de verificación con el n�
 - [ ] Probar Caja, Circle / Spray y Lazo en distintos niveles, con rueda, Shift, Ctrl, Esc, Undo/Redo, cortes, vértices, geometría oculta y Alt+Z. Revisar caras cóncavas y grupos solapados.
 - [ ] En Shift+M comparar Ctrl y Alt al editar la copia. Probar L, Esc y padres con escala no uniforme. Revisar la geometría suelta y grupos anidados antes de empaquetar.
 
-### L5 (`v1.10.18`) · Conversión `Blender ↔ BlendSketch` y desactivación limpia
-- [ ] **Corregir bug de desactivación/reactivación:** al desactivar el addon, convertir los modelos a objetos nativos de Blender de forma limpia e irreversible (eliminando blobs/flags CAD para evitar el modo wireframe y la reversión al estado previo tras editar en Edit Mode).
-- [ ] **`Convert to Blender Object`:** operador explícito para convertir un `SketchGroup` a objeto nativo de Blender de forma irreversible (salvo reconversión manual).
-- [ ] **`Convert to BlendSketch`:** operador explícito para convertir cualquier malla nativa de Blender en un `SketchGroup` editable reconstruyendo su grafo `f64` en Rust (caras, aristas duras/suaves y materiales).
+### L5 (`v1.10.18`) · Conversión Blender ↔ BlendSketch y desactivación
+
+Fuentes implementadas. La prueba de Blender con sustituto del núcleo no cubre el importador Rust.
+
+- [ ] Desde rust_core ejecutar `cargo test --locked --no-default-features` y compilar la extensión Windows x64. Confirmar los métodos nuevos en el módulo cargado.
+- [ ] Ejecutar en perfiles temporales, sin `--stub`, las suites `tests/test_blender_v11016.py`, `tests/test_blender_v11017.py` y `tests/test_blender_v11018.py`. Repetir las regresiones y los controles offline.
+- [ ] Comprobar con una extensión instalada en Blender 5.2 la desactivación por Preferencias, la recarga de scripts, la actualización y el cierre. Solo la desactivación explícita debe convertir. Verificar Edit Mode, guardar, reabrir y reactivar.
+- [ ] Validar en escenas desechables grupos anidados, instancias seleccionadas parcialmente, cortes con huecos, aristas sueltas, PBR, UV antes y después de una edición, normales, Undo/Redo y rendimiento en mallas densas. Comprobar el manejo de errores ante grafos dañados.
+- [ ] Validar el ZIP antes de distribuirlo. No confundir las fuentes con un instalador.
 
 ### L6 (`v1.10.19`) · Transformaciones estilo Blender (`G`/`G+G`, `R`/`R+R`, `S` + punto base `B`) y `Rotate` SketchUp
 - [ ] **Corregir herramienta `Rotate` (`Shift+R`):** anclaje exacto en el punto clicado y lectura fiable de ejes `X`/`Y`/`Z` y flechas `↑`/`→`/`←`.
@@ -196,7 +201,7 @@ I1 a I6c pasaron las pruebas automáticas en 5.2. Los eventos de ventana no sust
 
 ### Base de trabajo
 
-1. Partir de la rama `codex/v1.10.17-l4` en v1.10.17, verificar L3 y L4 antes de L5 y conservar las suites históricas, incluyendo `test_blender_v11015.py`, `test_blender_v11014.py`, `viewport_workspace.py`, `test_blender_v1108.py`, `test_blender_v11011.py`, `test_blender_v11012.py`, `test_blender_v11013.py`, `viewport_transform_precision.py`, `viewport_scale_precision.py` y `viewport_add_menu.py`. Mantener las versiones en ramas separadas de main.
+1. Partir de la rama `codex/v1.10.18-l5` en v1.10.18, verificar L3–L5 antes de L6 y conservar las suites históricas, incluyendo `test_blender_v11015.py`, `test_blender_v11014.py`, `viewport_workspace.py`, `test_blender_v1108.py`, `test_blender_v11011.py`, `test_blender_v11012.py`, `test_blender_v11013.py`, `viewport_transform_precision.py`, `viewport_scale_precision.py` y `viewport_add_menu.py`. Mantener las versiones en ramas separadas de main.
 2. Con Blender 5.2, `.\build.ps1` ejecuta 91 pruebas Rust y 33 suites Blender en la v1.10.15. Probar el ZIP con `python tests/run_viewport_qa.py --install-only`. Los recorridos sin argumentos y con `--mouse` abren ventanas. Respetar la preferencia del usuario de usar el monitor 2.
 3. Si hay Blender 4.2, apuntar `BLENDER_EXE` a su ejecutable, repetir `--install-only` y ejecutar las suites v182 y v190–v194 en segundo plano. Registrar versión y resultados. No deducir compatibilidad a partir de Blender 4.4.3.
 4. En el perfil habitual, revisar la selección por caja, el menú radial, Mirror con Ctrl, el panel inferior izquierdo y el sombreado de polígonos. Comparar el panel con F9 en la misma esquina. Comprobar el rechazo de un radio insuficiente sin perder la operación previa.

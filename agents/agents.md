@@ -8,7 +8,7 @@
 
 ## Estado de trabajo
 
-**Base de trabajo v1.10.17 (L4 en revisión), rama `codex/v1.10.17-l4`.** Leer [progress.md](progress.md) y [next_steps.md](next_steps.md). Conservar las bases anteriores. Priorizar la integración de L3 y L4 con el núcleo recompilado para `stroke_targets`. Luego seguir con L5 y L6. Mantener pendientes la QA manual, Fase 3 con Sketch-Engine 0.5.16 (`37f2f359...`) y Blender 4.2. Las pruebas de Fase 3 en v1.10.11 y de las cuatro variantes J6/R en v1.10.13 (`0B3C2BF6...`) están documentadas en las secciones 8 y 9 de [render_engine_spec.md](render_engine_spec.md).
+**Base de trabajo v1.10.18 (L5 en revisión), rama `codex/v1.10.18-l5`.** Leer [progress.md](progress.md) y [next_steps.md](next_steps.md). Conservar las bases anteriores. Priorizar la integración de L3–L5 con el núcleo recompilado para `stroke_targets`, `import_blender_mesh` y `discard_context`. Luego seguir con L6. Probar la desactivación solo en escenas desechables. L5 registra 100 clases y 28 herramientas. Mantener pendientes la QA manual, Fase 3 con Sketch-Engine 0.5.16 (`37f2f359...`) y Blender 4.2. Las pruebas de Fase 3 en v1.10.11 y de las cuatro variantes J6/R en v1.10.13 (`0B3C2BF6...`) están documentadas en las secciones 8 y 9 de [render_engine_spec.md](render_engine_spec.md).
 
 Preferencias del usuario: conservar texto nativo Blender, integración de materiales PBR, Ctrl para copia independiente y Alt para instancia con Move, geometría oculta editable, Scale 0 y Bevel con scroll. Sketch-Engine es un proyecto separado; no modificar ni inspeccionar Sketch-Engine-Dev-Modificado como parte de esta fase. Cuando se requiera Blender, usar perfiles temporales y, si se abre una ventana, ubicarla en la segunda pantalla si es posible. No tocar la instalación habitual.
 

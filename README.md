@@ -2,6 +2,20 @@
 
 Motor de modelado topológico no-manifold estilo SketchUp integrado como extensión nativa para Blender, con núcleo geométrico en **Rust (`f64` + PyO3 `abi3-py311`)** y puente de alto rendimiento con `foreach_set` hacia **Blender**.
 
+## v1.10.18 · L5 · Conversión de mallas (fuentes en revisión)
+
+**Guarda una copia del archivo antes de desactivar BlendSketch.** Al desmarcarlo en Preferencias, los grupos CAD locales editables del archivo abierto, incluidas otras escenas, pasan a mallas nativas. La conversión descarta el grafo CAD, las guías, cotas y cortes propios. Reactivar la extensión no recupera esos datos. El complemento no guarda archivos automáticamente. Recargar los scripts conserva el modelo CAD.
+
+En modo Objeto, selecciona una o varias mallas y abre el menú contextual o **N → BlendSketch**.
+
+- **Convert to BlendSketch** usa la malla base, sin aplicar modificadores. Conserva las transformaciones, los polígonos planos, las aristas sueltas y las ranuras de material. Triangula caras alabeadas. Suaviza la arista común de dos caras suaves salvo que esté marcada como dura. Para editar, selecciona el grupo y pulsa Enter.
+- **Convert to Blender Object** incluye los subgrupos del grupo seleccionado. Recupera el modelo sin recortes antes de retirar los datos CAD. Reúne los triángulos de caras simples y conserva la triangulación de caras perforadas. Edita el resultado en Edit Mode. Para volver a CAD tendrás que crear un grafo nuevo.
+- Las instancias seleccionadas que compartían malla siguen compartiéndola entre ellas. Las que quedaron fuera de la selección conservan la original.
+
+**Alcance.** Las capas UV se mantienen en la conversión inicial. Una reconstrucción de la malla por edición o corte CAD genera UV planas y puede reemplazar atributos por vértice. Usa una copia sin claves de forma para importar. Los datos externos de solo lectura y las sobrescrituras de biblioteca quedan fuera de la desactivación automática. Las mallas degeneradas pueden requerir limpieza previa.
+
+Esta candidata requiere recompilar `sketch_core`. No hay instalador validado de L5. Consulta [las pruebas y sus límites](agents/progress.md).
+
 ## v1.10.17 · L4 · Dibujo, selección y simetría (fuentes en revisión)
 
 - En **Shift+A** busca `diámetro` y marca los dos extremos del círculo. Puedes escribir `24s`, confirmar con Enter y luego escribir `40cm` para el diámetro. F9 permite cambiarlo manteniendo el primer punto. Para polígonos usa `6p` en Círculo.
@@ -484,7 +498,7 @@ Con `--workspace` se comprueban la barra CAD, Enter, el teclado numérico, los n
 
 1. Abre **Blender 5.2** → `Edit` → `Preferences` → `Get Extensions` (o `Add-ons`).
 2. Haz clic en la flecha superior derecha (`▾`) → **Install from Disk...**
-3. Selecciona el ZIP de la extensión compilada. El último instalador comprobado es `dist\sketch_mode_core-1.10.15.zip` y aún no incluye L3 ni L4.
+3. Selecciona el ZIP de la extensión compilada. El último instalador comprobado es `dist\sketch_mode_core-1.10.15.zip` y aún no incluye L3, L4 ni L5.
 4. Al crear cualquier elemento (o desde la pestaña lateral `N` → **BlendSketch** → *Nuevo Grupo Sketch*), se crea y abre automáticamente dentro de un **`SketchGroup`**, activando los atajos personalizables estilo SketchUp (`Espacio` Seleccionar, `M` Mover, `L` Línea, `B` Rectángulo, `P` Push/Pull, `F` Sígueme, `O` Offset, `X` Eliminar, `Esc` Salir) únicamente mientras estás dentro del grupo.
 
 ## Hoja de Ruta

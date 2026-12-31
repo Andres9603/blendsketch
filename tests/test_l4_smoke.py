@@ -20,7 +20,7 @@ from blender_addon.viewport_overlay import OVERLAY_STATE as state
 
 
 def check_tools():
-    assert len(addon.TOOLS) == 28 and len(addon.CLASSES) == 98
+    assert len(addon.TOOLS) == 28 and len(addon.CLASSES) == 100
     assert set(shortcuts.SKETCH_WORKSPACE_TOOL_LABELS) == {tool.bl_label for tool, _ in addon.TOOLS}
     for text, key in [('circulo','circle'), ('polygon','circle'), ('diámetro','circle_2pt'),
                       ('2pt','circle_2pt'), ('circle','circle'), ('arco','arc')]:

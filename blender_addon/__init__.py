@@ -70,6 +70,7 @@ from .vertex_selection import SKETCH_OT_vertex_selection, VIEW3D_MT_sketch_verti
 from .annotations import ANNOTATION_CLASSES
 from .pages import PAGE_CLASSES, SketchPage
 from .exchange import EXCHANGE_CLASSES
+from . import conversion
 from .shortcuts import (
     draw_sketch_add,
     SKETCH_OT_capture_shortcut,
@@ -207,6 +208,7 @@ CLASSES = (
     *ANNOTATION_CLASSES,
     *PAGE_CLASSES,
     *EXCHANGE_CLASSES,
+    *conversion.CONVERSION_CLASSES,
 )
 
 TOOLS = (
@@ -370,18 +372,27 @@ def register():
         _register_cad_tool(tool_cls, kwargs)
     _install_toolbar_filter()
     bpy.types.VIEW3D_MT_add.prepend(draw_sketch_add)
+    bpy.types.VIEW3D_MT_object_context_menu.append(conversion.draw_conversion)
     _register_global_keymaps()
     register_handlers()
     register_overlay_handlers()
 
 
 def unregister():
+    disabling = conversion.explicit_disable()
+    bpy.types.VIEW3D_MT_object_context_menu.remove(conversion.draw_conversion)
     _remove_toolbar_filter()
     bpy.types.VIEW3D_MT_add.remove(draw_sketch_add)
     _unregister_global_keymaps()
     cleanup_add_menu_handlers()
     cleanup_all_draw_handlers()
     unregister_handlers()
+    failures = []
+    if disabling:
+        try:
+            failures = conversion.disable_scene()
+        except Exception as exc:
+            failures = [str(exc)]
     for tool_cls, _ in reversed(TOOLS):
         bpy.utils.unregister_tool(tool_cls)
     if hasattr(bpy.types.Scene, "sketch_pages"):
@@ -390,3 +401,5 @@ def unregister():
         del bpy.types.Scene.sketch_snaps
     for cls in reversed(CLASSES):
         bpy.utils.unregister_class(cls)
+    if failures:
+        raise RuntimeError("Se conservaron los datos CAD por seguridad. " + ", ".join(failures))

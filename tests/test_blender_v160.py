@@ -24,10 +24,10 @@ def main():
         assert len(cls_names) == len(set(cls_names)), f"Clases duplicadas en {fname}: {cls_names}"
         assert len(fn_names) == len(set(fn_names)), f"Funciones duplicadas en {fname}: {fn_names}"
 
-    print("=== [TEST 1] Registro v1.6.0 (28 herramientas + 98 clases + iconos de cursor completos) ===")
+    print("=== [TEST 1] Registro v1.6.0 (28 herramientas + 100 clases + iconos de cursor completos) ===")
     blender_addon.register()
     assert len(blender_addon.TOOLS) == 28, f"Esperaba 28 herramientas, obtuvo {len(blender_addon.TOOLS)}"
-    assert len(blender_addon.CLASSES) == 98, f"Esperaba 98 clases, obtuvo {len(blender_addon.CLASSES)}"
+    assert len(blender_addon.CLASSES) == 100, f"Esperaba 100 clases, obtuvo {len(blender_addon.CLASSES)}"
 
     t_cls = ToolSelectPanelHelper._tool_class_from_space_type('VIEW_3D')
     obj_tools = t_cls._tools['OBJECT']

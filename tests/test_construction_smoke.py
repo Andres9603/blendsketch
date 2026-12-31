@@ -8,7 +8,7 @@ import blender_addon
 from blender_addon import construction as c, hierarchy as h
 from mathutils import Matrix, Vector
 assert len(blender_addon.TOOLS)==28
-assert len(blender_addon.CLASSES)==98
+assert len(blender_addon.CLASSES)==100
 root=bpy.data.objects.new('root', bpy.data.meshes.new('root'))
 bpy.context.collection.objects.link(root)
 root['is_sketch_group']=True

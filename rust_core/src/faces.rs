@@ -728,6 +728,92 @@ pub fn point_in_face_2d(pt: DVec2, face: &Face, vertices_3d: &BTreeMap<VertexId,
     true
 }
 
+/// Indexed mesh import. Never weld coincident vertices or infer faces from open wires.
+pub(crate) fn from_blender(
+    vertices: Vec<[f64; 3]>,
+    edges: Vec<(u64, u64, bool)>,
+    polygons: Vec<(Vec<u64>, u16)>,
+) -> Result<TopologicalGraph, &'static str> {
+    use crate::topology::edge_flags;
+    let mut graph = TopologicalGraph::new();
+    for xyz in vertices {
+        let p = DVec3::from_array(xyz);
+        if !p.is_finite() {
+            return Err("Coordenada no finita");
+        }
+        graph.vertices.insert(graph.next_vertex_id, p);
+        graph.next_vertex_id += 1;
+    }
+    if graph.vertices.is_empty() {
+        return Err("La malla está vacía");
+    }
+    for (a, b, smooth) in edges {
+        if a >= graph.next_vertex_id || b >= graph.next_vertex_id
+            || graph.vertices[&a].distance(graph.vertices[&b]) < EPSILON
+        {
+            return Err("Arista inválida o demasiado corta");
+        }
+        let flags = if smooth { edge_flags::SOFT } else { edge_flags::HARD };
+        let expected = graph.next_edge_id;
+        if graph.insert_raw_edge_with_origin(a, b, flags, true) != Some(expected) {
+            return Err("Arista duplicada");
+        }
+    }
+    let mut requested = BTreeSet::new();
+    let mut reverse = BTreeSet::new();
+    for (mut ring, material) in polygons {
+        if ring.len() < 3 || ring.iter().collect::<BTreeSet<_>>().len() != ring.len()
+            || !requested.insert(canonical_cycle_signature(&ring))
+        {
+            return Err("Polígono degenerado o duplicado");
+        }
+        let mut area = DVec3::ZERO;
+        for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+            if !graph.edge_lookup.contains_key(&(a.min(b), a.max(b))) {
+                return Err("Falta una arista del polígono");
+            }
+            let origin = graph.vertices[&ring[0]];
+            area += (graph.vertices[&a] - origin).cross(graph.vertices[&b] - origin);
+        }
+        let plane = PlaneCluster::from_normal_and_point(area, graph.vertices[&ring[0]])
+            .ok_or("Cara sin área")?;
+        if ring.iter().any(|v| (plane.normal.dot(graph.vertices[v]) - plane.d).abs() > PLANE_EPS) {
+            return Err("Triangula las caras no planas antes de convertir");
+        }
+        let id = graph.faces.len() as u64 + 1;
+        if area.dot(plane.normal) < 0.0 {
+            ring.reverse();
+            reverse.insert(id);
+        }
+        register_loop_face_adjacency(&mut graph, &ring, id);
+        let face = Face {
+            id, normal: plane.normal, plane_d: plane.d, basis_u: plane.basis_u,
+            basis_v: plane.basis_v, outer_loop: ring, holes: Vec::new(),
+        };
+        if crate::mesher::triangulate_face(&face, &graph.vertices).is_empty() {
+            return Err("Cara incompatible con el motor CAD");
+        }
+        graph.faces.insert(id, face);
+        graph.set_face_material(id, material);
+    }
+    // Remember intentional openings when a later sticky edit rebuilds planar regions.
+    if graph.edges.values().any(|edge| edge.adjacent_faces.len() < 2) {
+        for region in compute_raw_planar_regions(&graph) {
+            let sig = canonical_cycle_signature(&region.outer_loop);
+            if !requested.contains(&sig) {
+                graph.void_cycles.insert(sig);
+            }
+        }
+    }
+    // The exporter already flips inward faces. Store only the remaining difference.
+    for (id, auto) in crate::mesher::compute_face_geometric_outward_flips(&graph) {
+        if auto != reverse.contains(&id) {
+            graph.flipped_cycles.insert(canonical_cycle_signature(&graph.faces[&id].outer_loop));
+        }
+    }
+    Ok(graph)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -781,5 +867,37 @@ mod tests {
         assert_eq!(g.faces.len(), 1);
         let face = g.faces.values().next().unwrap();
         assert!(face.normal.y.abs() > 0.999);
+    }
+}
+
+#[cfg(test)]
+mod blender_import_tests {
+    use super::*;
+
+    #[test]
+    fn indexed_topology_winding_materials_and_open_wires() {
+        let mut g = from_blender(
+            vec![[0.,0.,0.], [1.,0.,0.], [1.,1.,0.], [0.,1.,0.], [0.,0.,0.], [2.,0.,0.]],
+            vec![(0,1,false), (1,2,false), (2,3,false), (3,0,false), (2,0,true), (4,5,false)],
+            vec![(vec![2,1,0], 3), (vec![0,2,3], 0)],
+        ).unwrap();
+        assert_eq!(g.vertices.len(), 6);
+        assert_eq!(g.get_face_material(1), 3);
+        assert_eq!(g.edges[&4].flags, crate::topology::edge_flags::SOFT);
+        assert_eq!(g.edges[&4].adjacent_faces, vec![1,2]);
+        assert!(g.edges[&5].adjacent_faces.is_empty());
+        assert!(crate::mesher::compute_face_effective_flips(&g)[&1]);
+        rebuild_faces(&mut g);
+        assert_eq!(g.faces.len(), 2);
+    }
+
+    #[test]
+    fn wire_loop_stays_open_after_rebuild_and_invalid_indices_fail() {
+        let pts = vec![[0.,0.,0.], [1.,0.,0.], [0.,1.,0.]];
+        let mut g = from_blender(pts.clone(), vec![(0,1,false),(1,2,false),(2,0,false)], vec![]).unwrap();
+        rebuild_faces(&mut g);
+        assert!(g.faces.is_empty());
+        assert!(from_blender(pts.clone(), vec![(0,8,false)], vec![]).is_err());
+        assert!(from_blender(pts, vec![], vec![(vec![9,8,7], 0)]).is_err());
     }
 }

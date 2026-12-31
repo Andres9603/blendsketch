@@ -1485,15 +1485,12 @@ def make_object_unique(obj) -> int:
     return new_ctx
 
 
-def sync_rust_to_blender_mesh(obj, ctx_id: int, update_blob: bool = True, *, local_clips=None):
-    """Sincroniza buffers planos (vértices, aristas, diagonales HIDDEN, caras, materiales, UVs y cortes) usando `foreach_set`."""
-    if local_clips is None:
-        local_clips = _section_clips_for_sync(obj)
+def write_mesh_buffers(mesh, ctx_id, local_clips=None):
+    """Write to an isolated Mesh as well as the live display cache."""
     verts, edges, edge_flags, loop_verts, loop_edges, face_ids, mat_indices, loop_uvs = KERNEL.export_mesh_ex(
         ctx_id,
         local_clips if local_clips else None,
     )
-    mesh = obj.data
     mesh.clear_geometry()
 
     num_verts = len(verts) // 3
@@ -1569,6 +1566,14 @@ def sync_rust_to_blender_mesh(obj, ctx_id: int, update_blob: bool = True, *, loc
                 for t in range(num_tris)
             ]
             sharp_f_attr.data.foreach_set("value", sharp_faces)
+
+
+def sync_rust_to_blender_mesh(obj, ctx_id: int, update_blob: bool = True, *, local_clips=None):
+    """Sincroniza buffers planos (vértices, aristas, diagonales HIDDEN, caras, materiales, UVs y cortes) usando `foreach_set`."""
+    if local_clips is None:
+        local_clips = _section_clips_for_sync(obj)
+    mesh = obj.data
+    write_mesh_buffers(mesh, ctx_id, local_clips)
     # Desactivar el wireframe crudo de Blender para que nunca muestre las diagonales de triangulación `HIDDEN`
     obj.show_wire = False
     obj["blendsketch_section_clipped"] = bool(local_clips)
@@ -1714,9 +1719,16 @@ def register_handlers():
 
 
 def unregister_handlers():
+    global _REFRESHING_SECTIONS
     from .workplane import reset
     reset()
-    exit_all_sketch_contexts()
+    # Exit without replacing an in-progress native edit with a clipped buffer.
+    previous = _REFRESHING_SECTIONS
+    _REFRESHING_SECTIONS = True
+    try:
+        exit_all_sketch_contexts()
+    finally:
+        _REFRESHING_SECTIONS = previous
     _reset_section_cache()
     if _on_depsgraph_update_post in bpy.app.handlers.depsgraph_update_post:
         bpy.app.handlers.depsgraph_update_post.remove(_on_depsgraph_update_post)

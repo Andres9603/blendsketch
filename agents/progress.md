@@ -1,11 +1,19 @@
 # BlendSketch — Registro de Progreso y Hoja de Ruta (`progress.md`)
 
-> **Fuentes en revisión** · v1.10.17 (L4), rama `codex/v1.10.17-l4`. Último instalador comprobado en Windows, v1.10.15.
+> **Fuentes en revisión** · v1.10.18 (L5), rama `codex/v1.10.18-l5`. Último instalador comprobado en Windows, v1.10.15.
 > **Última actualización** 2026-12-31
 
 ## Punto de continuidad
 
-La base de L4 es el commit L3 `9b2fa986ee647d58049b31420fff5d241a53118e`. L3 se reconstruyó desde L2 al perder conexión con Windows. Comparar con aquella copia cuando esté disponible. Validar L3 y L4 juntas con el núcleo recién compilado antes de distribuir. El siguiente desarrollo es L5, v1.10.18.
+La candidata L5 parte de L4 `841833a7ccea5f587f8adb85809e6d8fece31f7c`. Antes de distribuir, validar L3–L5 con un núcleo recién compilado y comparar L3 con la copia Windows si vuelve a estar disponible. Siguiente desarrollo previsto, L6 v1.10.19.
+
+## 2026-12-31 · v1.10.18 · L5 en revisión
+
+- `conversion.py` incorpora dos operadores, disponibles en el menú contextual nativo y panel N. Preparan una malla por cada bloque compartido de la selección. La salida a Blender recupera la geometría sin cortes y quita los datos CAD en objetos y mallas. Las caras simples se reúnen a través de diagonales internas. Los huecos conservan su triangulación.
+- La desactivación explícita se identifica en la llamada de `addon_utils.disable` con `default_set=True` y sin actualización interna. La recarga no convierte. Se procesan todas las escenas locales del archivo por malla. Si un corte carece de grafo recuperable se conserva el grupo y se informa del fallo. Verificar esta distinción con la extensión instalada en Blender 5.2.
+- Rust recibe vértices por índice, aristas y polígonos con material. Se conserva la posición local f64, la orientación, la adyacencia y los contornos sin cara. SKM8 no cambia. No reutilizar binarios anteriores.
+- En Blender 4.3.2 con perfil de fábrica, `tests/test_blender_v11018.py -- --stub` pasó las pruebas de instancias parciales, UV y materiales, aristas duras/suaves, caras alabeadas, cancelación de lote, claves de forma, corte simulado, jerarquía, recarga y desactivación por Preferencias. Se modificaron vértices en Edit Mode, se guardó y reabrió un .blend temporal tras reactivar y se mantuvieron las posiciones. Blender y sus datos eran reales. El sustituto de Rust suministró identificadores y búferes de prueba.
+- Pasaron las comprobaciones de L3 y L4 con sustituto del núcleo, registro de L1, búsqueda y navegación de K13 y validación del manifiesto. No hay Cargo ni compilación del núcleo en este entorno. Faltan las regresiones Rust y las pruebas sin sustituto de [next_steps.md](next_steps.md). No se creó ZIP ni se modificó Sketch-Engine.
 
 ## 2026-12-31 · v1.10.17 · L4 en revisión
 

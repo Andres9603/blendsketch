@@ -848,6 +848,8 @@ class VIEW3D_PT_blendsketch_panel(bpy.types.Panel):
         from .annotations import draw_annotations
         from .exchange import draw_exchange
         settings = context.scene.sketch_snaps
+        from .conversion import conversion_buttons
+        conversion_buttons(layout, context)
         draw_pages(layout, context)
         style_row = layout.row(align=True)
         style_row.prop(settings, "show_cad_edges", text="", icon='MOD_WIREFRAME')

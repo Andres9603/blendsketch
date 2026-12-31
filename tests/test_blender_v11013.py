@@ -219,7 +219,7 @@ def check_modal_focus_immunity():
 
 
 def check_two_column_native_menu(ctx):
-    assert len(addon.CLASSES) == 98, len(addon.CLASSES)
+    assert len(addon.CLASSES) == 100, len(addon.CLASSES)
     assert len(addon.TOOLS) == 28, len(addon.TOOLS)
     cid = h.KERNEL.create_context()
     obj = h.create_sketch_group_object(ctx, "K13Menu", cid)
