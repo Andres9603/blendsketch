@@ -8,7 +8,7 @@
 
 ## Estado de trabajo
 
-**Base estable v1.10.14 (L1).** Leer [progress.md](progress.md) y [next_steps.md](next_steps.md). Conservar la base anterior (`v1.10.13`). **Prioridad vigente: L2 en v1.10.15 y luego L3–L6 (ver [next_steps.md](next_steps.md))**, pasando los pendientes previos (QA manual, Fase 3 `37f2f359...`, Blender 4.2) para después sin eliminarlos. La integración de Fase 3 se ensayó por última vez en `v1.10.11` con la compilación `37f2f359...` de Sketch-Engine `0.5.16`; ni en `v1.10.12` ni en `v1.10.13` se tocaron `viewport_overlay.py`, `materials.py` ni `SKM8`. Ver la sección 9 de [render_engine_spec.md](render_engine_spec.md). Las 4 variantes J6/R de `tests/viewport_sections.py` se validaron en `v1.10.13` con Sketch-Engine `0.5.16` (`0B3C2BF6...`, ver sección 8 de [render_engine_spec.md](render_engine_spec.md)).
+**Base v1.10.15 (L2).** Leer [progress.md](progress.md) y [next_steps.md](next_steps.md). Conservar la base anterior (`v1.10.14`). **Prioridad vigente: L3 en v1.10.16 y luego L4–L6 (ver [next_steps.md](next_steps.md))**, pasando los pendientes previos (QA manual, Fase 3 `37f2f359...`, Blender 4.2) para después sin eliminarlos. La integración de Fase 3 se ensayó por última vez en `v1.10.11` con la compilación `37f2f359...` de Sketch-Engine `0.5.16`; ni en `v1.10.12` ni en `v1.10.13` se tocaron `viewport_overlay.py`, `materials.py` ni `SKM8`. Ver la sección 9 de [render_engine_spec.md](render_engine_spec.md). Las 4 variantes J6/R de `tests/viewport_sections.py` se validaron en `v1.10.13` con Sketch-Engine `0.5.16` (`0B3C2BF6...`, ver sección 8 de [render_engine_spec.md](render_engine_spec.md)).
 
 Preferencias del usuario: conservar texto nativo Blender, integración de materiales PBR, Ctrl para copia independiente y Alt para instancia con Move, geometría oculta editable, Scale 0 y Bevel con scroll. Sketch-Engine es un proyecto separado; no modificar ni inspeccionar Sketch-Engine-Dev-Modificado como parte de esta fase. Cuando se requiera Blender, usar perfiles temporales y, si se abre una ventana, ubicarla en la segunda pantalla si es posible. No tocar la instalación habitual.
 
@@ -22,12 +22,19 @@ Contexto histórico: la v1.9.4 incluye I5 e I6a–I6c. F9 cubre los cuatro modos
 - Para el radio de Arco por Centro usar el lector de longitudes VCB. El barrido se mide en grados con signo y `Ns` cambia segmentos. Mantener el caso `50cm`, `-90` y sector en las pruebas de interfaz.
 - Para probar el ZIP sin interfaz ejecutar `python tests/run_viewport_qa.py --install-only`. Esta prueba verifica también el reinicio con el complemento activado.
 
+### v1.10.15 · L2 · Offset, Bevel y vértices
+
+- La rama pública `codex/v1.10.15-l2` de `Andres9603/blendsketch` contiene la base L1 y los cambios L2. El código de L1 está en `6c14217`. Preservar `main`. Los binarios se distribuyen por separado.
+- `operations.rs` determina el sentido común de los contornos cerrados antes de calcular cada desfase. Mantener las cadenas abiertas y la inversión explícita. `cad.rs` marca HARD los límites del bisel. `entity_info.py` controla los campos de medida y segmentos sin escribir al grafo hasta la confirmación.
+- `viewport_overlay.py` usa profundidad en sólido y consulta la escena para el motor externo. `selection.rs` filtra solo candidatos proyectados para clic y caja. No invocar el núcleo desde la función de visibilidad, que se ejecuta durante un préstamo de Rust.
+- Conservar las pruebas de `test_blender_v11015.py`, `--mouse`, `--vertices`, `--tools-precision` y `--transform-precision`. Probar el rendimiento de escenas densas en Sketch-Engine cuando se retome la integración.
+
 ### v1.10.14 · L1 · Herramientas, teclado y grupos
 
 - La barra T muestra las 28 etiquetas cortas. Mantener alineadas las etiquetas de `tools_toolbar.py` y `SKETCH_WORKSPACE_TOOL_LABELS`. Conservar los identificadores `sketch_mode.*` y los mapas privados de `tool_keymap_name` para que el registro y la desactivación respeten las herramientas nativas.
 - `__init__.py` filtra las cinco primitivas en `VIEW3D_PT_tools_active.tools_from_context` mientras se edita un grupo en modo Objeto. Es una API interna de Blender. Verificar el filtro reversible con cada cambio de versión de Blender.
 - Enter y Enter numérico abren el grupo activo seleccionado y accesible del nivel actual. Comprobar los eventos de teclado y ratón con `python tests/run_viewport_qa.py --workspace` y `--mouse`. Conservar `tests/test_blender_v11014.py` para probar ciclos de registro y atajos personalizados.
-- En L2, incluir la petición de Bevel para alternar entre ancho y segmentos con Tab y Shift+Tab durante el bisel. Ver los criterios en [next_steps.md](next_steps.md).
+
 
 ### v1.10.13 · K13 · Menú `Shift+A` y validación J6/R
 

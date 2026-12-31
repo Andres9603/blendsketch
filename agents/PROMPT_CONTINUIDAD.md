@@ -1,9 +1,9 @@
-# Prompt de continuidad de BlendSketch · v1.10.14
+# Prompt de continuidad de BlendSketch · v1.10.15
 
 Copia el bloque en una conversación nueva con acceso al proyecto. Si cambias de PC, entrega también el ZIP de proyecto y usa la raíz extraída.
 
 ```text
-Continúa el desarrollo de BlendSketch en español. La versión de partida es v1.10.14, L1 completada. En este equipo está en D:\workspace\BlendSketch-1.10.14. Si trabajas con BlendSketch-1.10.14-proyecto.zip, extrae el proyecto y usa la carpeta que contiene build.ps1, rust_core, blender_addon, tests y agents. El ZIP sketch_mode_core-1.10.14.zip es solo el instalador.
+Continúa el desarrollo de BlendSketch en español. Toma como base la v1.10.15 en la rama codex/v1.10.15-l2 de Andres9603/blendsketch en GitHub. Verifica el manifiesto antes de empezar. Mantén main intacta. El ZIP BlendSketch-1.10.15-proyecto.zip también incluye las fuentes. El instalador sketch_mode_core-1.10.15.zip se distribuye aparte del repositorio.
 
 Lee primero agents/agents.md, el comienzo de agents/progress.md, agents/next_steps.md y las secciones 8 y 9 de agents/render_engine_spec.md. Verifica la versión en blender_addon/blender_manifest.toml. Conserva los cambios locales y deja la base intacta. Haz la siguiente versión en una carpeta nueva. Antes de editar, comprueba si el usuario ha cambiado la prioridad.
 
@@ -13,9 +13,11 @@ Conserva las mejoras de K12 (precisión de Scale por dimensión, measure_world_s
 
 L1 ya está hecha. Mantén las 28 etiquetas cortas, mapas privados, Enter y Enter numérico, el filtro de primitivas limitado al grupo y los atajos documentados en README. Probar con python tests/run_viewport_qa.py --workspace y --mouse.
 
-Continúa con L2 en la carpeta nueva BlendSketch-1.10.15. Corrige la inversión del Offset múltiple hacia dentro. Deja HARD los dos límites exteriores del Bevel y SOFT las aristas intermedias. Tras el clic en Bevel, escribir ancho, pulsar Tab para introducir segmentos a mano y Shift+Tab para volver al ancho. Conservar ambos valores al alternar, arrastre, rueda, sufijo 8s, vista previa, Enter, Esc, F9 y Deshacer. Verifica el caso 2cm → Tab → 6 → Shift+Tab → 3cm → Enter. Hacer los vértices discretos y ocultar los puntos tras las caras en sólido hasta activar Alt+Z. Los criterios completos están en agents/next_steps.md.
+L2 quedó implementada. Conserva la dirección común del Offset de contornos, los bordes HARD y las divisiones SOFT de Bevel, los campos Tab y Shift+Tab y la oclusión de vértices con Alt+Z. Mantén los recorridos --mouse y --vertices.
 
-Después siguen L3 (Guías/Cortes dentro del grupo + bloqueo de ejes en Cortes + Cotas negras `SketchMeasure` en Outliner), L4 (Círculo 2 puntos sin Polygon, Rectángulo con `Ctrl` desde centro, `Select` Spray/Lasso, `Alt` instancia en Mirror), L5 (conversión `Blender ↔ BlendSketch` y desactivación limpia irreversible sin wireframe/reversión) y L6 (`Rotate` SketchUp corregido + `G`/`G+G`, `R`/`R+R` Trackball, `S` estilo Blender + punto base `B` con referencia en 3 puntos). Los pendientes anteriores (QA manual teclado latinoamericano, repetición de `tests/phase3_integration.py` con el ZIP `37f2f359...` y Blender 4.2) quedan conservados para después de Fase L.
+Continúa con L3 en v1.10.16. Guarda guías y planos de corte en el grupo abierto. Mejora su selección y borrado con Supr, X y Borrador. Durante la colocación de cortes admite X/Y/Z y flechas. Crea las cotas negras y visibles como SketchMeasure bajo su grupo en el Outliner. Antes de elegir la representación, verifica transformaciones anidadas, instancias, persistencia y deshacer. Consulta agents/next_steps.md.
+
+Después siguen L4 (Círculo 2 puntos sin Polygon, Rectángulo con `Ctrl` desde centro, `Select` Spray/Lasso, `Alt` instancia en Mirror), L5 (conversión `Blender ↔ BlendSketch` y desactivación limpia irreversible sin wireframe/reversión) y L6 (`Rotate` SketchUp corregido + `G`/`G+G`, `R`/`R+R` Trackball, `S` estilo Blender + punto base `B` con referencia en 3 puntos). Los pendientes anteriores (QA manual teclado latinoamericano, repetición de `tests/phase3_integration.py` con el ZIP `37f2f359...` y Blender 4.2) quedan conservados para después de Fase L.
 
 Usa Blender 5.2 en perfiles temporales, en la segunda pantalla cuando sea posible. No instales en el perfil habitual. Mantén Sketch-Engine separado y no inspecciones ni modifiques Sketch-Engine-Dev-Modificado. No publiques en GitHub sin petición.
 

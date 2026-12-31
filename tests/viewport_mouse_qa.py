@@ -284,6 +284,46 @@ def run():
     assert not state.modal_active and bytes(kernel.serialize_context(cid)) == before
     key("LEFTMOUSE", center)
     yield
+    for button in ("TWO", "C", "M", "TAB", "SIX", "FIVE", "RET"):
+        key(button, center)
+    yield
+    assert state.modal_active and state.measure_error and not state.extra_3d_batches
+    assert bytes(kernel.serialize_context(cid)) == before
+    key("BACK_SPACE", center)
+    yield
+    assert state.measurement[0] == "Segmentos" and len(state.extra_3d_batches[0][0]) == 38
+    key("WHEELUPMOUSE", center)
+    yield
+    assert len(state.extra_3d_batches[0][0]) == 44
+    key("ESC", center)
+    yield
+    assert bytes(kernel.serialize_context(cid)) == before
+    key("LEFTMOUSE", center)
+    yield
+    for button in ("TWO", "C", "M", "TAB", "SIX"):
+        key(button, center)
+    yield
+    assert state.measurement[0] == "Segmentos" and len(state.extra_3d_batches[0][0]) == 38
+    key("TAB", center, shift=True)
+    yield
+    assert state.measurement[0] == "Radio" and "0.02" in state.measurement[1]
+    for button in ("THREE", "C", "M", "RET"):
+        key(button, center)
+    yield
+    assert not state.modal_active and kernel.context_stats(cid)[2] == 12
+    assert abs(ctx.window_manager.operators[-1].properties.size - .03) < 1e-6
+    assert ctx.window_manager.operators[-1].properties.segments == 6
+    print("PASS L2 2cm Tab 6 Shift+Tab 3cm Enter, wheel, errors and cancel", flush=True)
+    key("Z", center, ctrl=True)
+    yield
+    yield
+    obj = ctx.active_object
+    cid = h.ensure_sketch_context(obj)
+    assert bytes(kernel.serialize_context(cid)) == before
+    h.set_view3d_tool_safe(ctx, "sketch_mode.bevel_tool")
+    yield
+    key("LEFTMOUSE", center)
+    yield
     for button in ("SIX", "S", "TWO", "C", "M", "RET"):
         key(button, center)
     yield

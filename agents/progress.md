@@ -1,11 +1,21 @@
 # BlendSketch — Registro de Progreso y Hoja de Ruta (`progress.md`)
 
-> **Versión actual empaquetada** [sketch_mode_core-1.10.14.zip](../dist/sketch_mode_core-1.10.14.zip)
+> **Versión actual empaquetada** · `sketch_mode_core-1.10.15.zip` en `dist` del proyecto distribuido. En GitHub se incluyen las fuentes para compilar.
 > **Última actualización** 2026-12-31
 
 ## Punto de continuidad
 
-La base actual es `D:/workspace/BlendSketch-1.10.14`. Mantener v1.10.13 y v1.10.14 intactas. Continuar con **L2 en v1.10.15** según [next_steps.md](next_steps.md). Entregar el proyecto completo junto con [el prompt de continuidad](PROMPT_CONTINUIDAD.md). El nuevo flujo de Bevel con Tab y Shift+Tab queda en L2.
+La versión actual es **v1.10.15**. Usar la rama [codex/v1.10.15-l2](https://github.com/Andres9603/blendsketch/tree/codex/v1.10.15-l2). La base L1 se recuperó en `6c14217`. El cambio de código de L2 está en `e8a52fd`. El trabajo se hizo en una rama separada sin modificar `main`. Continuar con [L3 en v1.10.16](next_steps.md) y [el prompt actualizado](PROMPT_CONTINUIDAD.md).
+
+## 2026-12-31 · v1.10.15 · L2 completada
+
+- Offset múltiple. Los anillos seleccionados comparten el sentido cuando el cursor está dentro de alguno. Si una distancia elimina un anillo completo se rechaza la operación antes de aplicar cambios. Se probaron caras contiguas, separadas, aristas, inversión explícita, colapso y cadenas abiertas.
+- Bevel. Los dos límites exteriores quedan marcados HARD. Solo los segmentos interiores se suavizan. Se verificó la secuencia `2cm → Tab → 6 → Shift+Tab → 3cm → Enter`, además de 65 inválido, Retroceso, rueda, Esc, 6s, F9 y deshacer.
+- Vértices. En sólido, controles oscuros de 3 px y selección naranja de 5 px, sujetos al factor de escala de la interfaz. Se comprobó que la selección de un punto detrás de una cara falla en sólido y funciona al activar Alt+Z. Las acciones globales siguen operando sobre el conjunto completo dentro del corte.
+- Validación. Pasaron 91 pruebas Rust, 33 suites Blender 5.2.0 LTS, cuatro controles offline, validación de fuentes e instalador y los recorridos `--vertices`, `--mouse`, `--tools-precision` y `--transform-precision`. En Blender 4.4.3 pasaron `--install-only` y `--vertices`. Todos los perfiles de prueba fueron temporales.
+- Instalador Windows x64 de 1 292 990 bytes, SHA-256 `d28f8453f22dc67ad775ac8ccaf95b7eb0396656e6630f77e2d62a5129545c4c`. Distribuir por separado del repositorio público.
+- Quedan pendientes el teclado físico, Blender 4.2 y la integración de Sketch-Engine. En particular hay que medir el coste de la oclusión adicional por rayos durante el dibujo de vértices en escenas densas con ese motor. No se modificó Sketch-Engine.
+
 
 ## 2026-12-31 · v1.10.14 · L1 completada
 

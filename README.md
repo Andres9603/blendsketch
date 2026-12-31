@@ -2,6 +2,12 @@
 
 Motor de modelado topológico no-manifold estilo SketchUp integrado como extensión nativa para Blender, con núcleo geométrico en **Rust (`f64` + PyO3 `abi3-py311`)** y puente de alto rendimiento con `foreach_set` hacia **Blender**.
 
+## v1.10.15 · L2 · Offset múltiple, Bevel y vértices
+
+- **Offset con F.** Selecciona varias caras coplanares o contornos cerrados. Pon el cursor dentro de uno para contraerlos todos o fuera del conjunto para expandirlos. Una medida negativa invierte el sentido de la selección. Si la distancia elimina un contorno completo, reduce la medida. Así se evita aplicar el cambio a una parte de la selección.
+- **Bevel.** Haz clic en una arista, escribe `2cm`, pulsa `Tab` y escribe `6`. Pulsa `Shift+Tab` y escribe `3cm` para corregir el tamaño manteniendo los seis segmentos. Confirma con Enter o clic. Esc cancela. El campo activo se indica entre corchetes. Admite de 1 a 64 segmentos con teclado, rueda o sufijo `s`. Los dos bordes exteriores quedan marcados y los interiores quedan suavizados.
+- **Tab → Activar vértices.** Los puntos oscuros y la selección naranja respetan las caras que tienen delante en sólido. Activa Rayos X con `Alt+Z` para ver y seleccionar a través de ellas. La selección global sigue incluyendo toda la geometría del grupo dentro del corte.
+
 ## v1.10.14 · L1 · Barra CAD y teclado
 
 Selecciona un grupo en la vista 3D y pulsa **Enter** o **Enter numérico** para editarlo. Repite con un hijo seleccionado para entrar otro nivel. **Esc** retrocede un nivel. El doble clic sigue disponible. Al escribir medidas, Enter confirma la operación en curso.
@@ -218,7 +224,7 @@ Dentro de un grupo de BlendSketch, pulsa **Tab** para abrir el menú radial. Dur
 
 | Opción | Uso |
 | --- | --- |
-| Activar vértices | Selecciona con clic o caja. Los puntos celestes se ven a través de las caras. Los seleccionados quedan en naranja. Con puntos superpuestos, el clic prioriza el frontal y la caja toma ambos. |
+| Activar vértices | Selecciona con clic o caja. Activa Alt+Z para incluir puntos detrás de las caras. La selección aparece en naranja. |
 | Activar geometría oculta | Muestra las aristas ocultas y suavizadas con trazos discontinuos. Puedes seleccionar aristas y facetas individuales. Usa el borrador con Ctrl + Shift para volver visible una arista de forma permanente. |
 | Bisel / Bevel | Mueve el ratón a los lados para cambiar el ancho y gira la rueda para cambiar los segmentos. |
 | Recalcular normales | Corrige la orientación desde el mismo menú. |
@@ -461,7 +467,7 @@ Con `--workspace` se comprueban la barra CAD, Enter, el teclado numérico, los n
 
 1. Abre **Blender 5.2** → `Edit` → `Preferences` → `Get Extensions` (o `Add-ons`).
 2. Haz clic en la flecha superior derecha (`▾`) → **Install from Disk...**
-3. Selecciona `dist\sketch_mode_core-1.10.14.zip`.
+3. Selecciona `dist\sketch_mode_core-1.10.15.zip`.
 4. Al crear cualquier elemento (o desde la pestaña lateral `N` → **BlendSketch** → *Nuevo Grupo Sketch*), se crea y abre automáticamente dentro de un **`SketchGroup`**, activando los atajos personalizables estilo SketchUp (`Espacio` Seleccionar, `M` Mover, `L` Línea, `B` Rectángulo, `P` Push/Pull, `F` Sígueme, `O` Offset, `X` Eliminar, `Esc` Salir) únicamente mientras estás dentro del grupo.
 
 ## Hoja de Ruta

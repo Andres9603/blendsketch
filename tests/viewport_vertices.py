@@ -105,6 +105,38 @@ def run():
     check(4)
     print("PASS K10 V search and apply Ampliar un paso", flush=True)
 
+    # A loose edge behind an opaque face gives a unique pick target.
+    ctx.preferences.view.smooth_view = 0
+    bpy.ops.view3d.view_axis(type='TOP')
+    space = area.spaces.active
+    space.region_3d.view_location = (0, 0, 0)
+    space.region_3d.view_distance = 8
+    space.shading.type = 'SOLID'
+    space.shading.show_xray = False
+    obj = bpy.data.objects[name]
+    cid = h.ensure_sketch_context(obj)
+    kernel.add_polyline(cid, [(-1,-1,3),(1,-1,3),(1,1,3),(-1,1,3)], True)
+    kernel.clear_selection(cid)
+    h.sync_rust_to_blender_mesh(obj, cid)
+    ctx.view_layer.update()
+    h.set_view3d_tool_safe(ctx, 'sketch_mode.select_tool')
+    move(center)
+    yield
+    yield
+    visible = overlay.control_visibility_test(ctx, obj)
+    assert visible((0,0,3)) and not visible((0,0,0))
+    key('LEFTMOUSE', center)
+    yield
+    assert not kernel.get_selected_vertices(cid), kernel.get_selected_vertices(cid)
+    key('Z', center, alt=True)
+    yield
+    yield
+    assert overlay.control_visibility_test(ctx, obj) is None
+    key('LEFTMOUSE', center)
+    yield
+    assert len(kernel.get_selected_vertices(cid)) == 1
+    print("PASS L2 solid occlusion, blocked click and Alt+Z", flush=True)
+
 
 steps = run()
 

@@ -1,11 +1,11 @@
 # BlendSketch — Plan de Continuación (`next_steps.md`)
 
-> **Base local v1.10.14** · 2026-12-31. Conservar v1.10.13 como referencia.
+> **Base v1.10.15** · 2026-12-31. Conservar v1.10.14 como referencia.
 > Leer [agents.md](agents.md), [progress.md](progress.md) y [render_engine_spec.md](render_engine_spec.md).
 
 ## Nuevo plan prioritario · Fase L (`L1`–`L6`, solicitudes del usuario)
 
-L1 está completada. Continuar con **L2 en una carpeta nueva v1.10.15**. Después siguen L3–L6 y las verificaciones anteriores del teclado físico, Fase 3 y Blender 4.2.
+L1 y L2 están completadas. Continuar con **L3 en v1.10.16**. Después siguen L4–L6 y las verificaciones anteriores del teclado físico, Fase 3 y Blender 4.2.
 
 ### L1 completada (`v1.10.14`) · Limpieza de interfaz, nombres, atajos y entrada a grupos
 - [x] **Quitar prefijo `Sketch `** de los nombres visibles de herramientas (`Bevel`, `Line`, `Move / Array`, etc.) sincronizando `SKETCH_WORKSPACE_TOOL_LABELS` y sus keymaps.
@@ -14,11 +14,11 @@ L1 está completada. Continuar con **L2 en una carpeta nueva v1.10.15**. Despué
 - [x] **Atajos predeterminados** · `Alt+X` Borrador, `E` Push/Pull clásico, `Alt+E` menú Push/Pull, `F` Offset, `Shift+M` Mirror, `Shift+R` Rotar, `Alt+S` Sígueme, `Shift+Alt+S` Corte y `Shift+Alt+X` Ejes. Mantener `R` rápido y `Alt+C` Clean Up.
 - [x] Probar el registro reversible y los atajos guardados con `test_blender_v11014.py`. Probar las entradas y salidas con `--workspace` y los cuatro modos de Push/Pull con `--mouse`.
 
-### L2 (`v1.10.15`) · Correcciones de `Offset`, `Bevel` y visualización de `Vértices`
-- [ ] **Bug de `Offset` múltiple hacia adentro:** corregir la dirección/signo cuando se aplica sobre varias caras/elementos para que todos vayan hacia adentro y no reboten hacia afuera al llegar a la arista.
-- [ ] **`Bevel` con bordes externos marcados:** dejar `HARD` las dos aristas exteriores del bisel y `SOFT` únicamente las aristas internas intermedias.
-- [ ] **Entrada de Bevel solicitada por el usuario.** Tras el primer clic, escribir el ancho. Tab pasa a segmentos enteros. Shift+Tab vuelve al ancho. Resaltar el campo activo, conservar ambos valores al alternar y actualizar la vista previa sin confirmar ni abrir el menú de edición. Conservar arrastre horizontal, rueda, sufijo `8s`, unidades, Enter, Esc, Deshacer y F9. Probar `2cm → Tab → 6 → Shift+Tab → 3cm → Enter`, valores inválidos y cancelación. Comprobar que Tab sigue abriendo el menú fuera de una operación.
-- [ ] **Vértices discretos estilo Blender + oclusión real:** sustituir el azul exagerado por puntos discretos estilo Blender y ocultar vértices detrás de caras en modo sólido normal, revelándolos solo con `Alt+Z` (Rayos X).
+### L2 completada (`v1.10.15`) · Correcciones de `Offset`, `Bevel` y visualización de `Vértices`
+- [x] **Bug de `Offset` múltiple hacia adentro:** corregir la dirección/signo cuando se aplica sobre varias caras/elementos para que todos vayan hacia adentro y no reboten hacia afuera al llegar a la arista.
+- [x] **`Bevel` con bordes externos marcados:** dejar `HARD` las dos aristas exteriores del bisel y `SOFT` únicamente las aristas internas intermedias.
+- [x] **Entrada de Bevel solicitada por el usuario.** Tras el primer clic, escribir el ancho. Tab pasa a segmentos enteros. Shift+Tab vuelve al ancho. Resaltar el campo activo, conservar ambos valores al alternar y actualizar la vista previa sin confirmar ni abrir el menú de edición. Conservar arrastre horizontal, rueda, sufijo `8s`, unidades, Enter, Esc, Deshacer y F9. Probar `2cm → Tab → 6 → Shift+Tab → 3cm → Enter`, valores inválidos y cancelación. Comprobar que Tab sigue abriendo el menú fuera de una operación.
+- [x] **Vértices discretos estilo Blender + oclusión real:** sustituir el azul exagerado por puntos discretos estilo Blender y ocultar vértices detrás de caras en modo sólido normal, revelándolos solo con `Alt+Z` (Rayos X).
 
 ### L3 (`v1.10.16`) · Guías, Cortes y Cotas dentro del grupo
 - [ ] **Guías (`Tape` / `Protractor`):** guardarlas dentro del grupo abierto (como SketchUp) y mejorar su selección y borrado (`Select` + `Supr`/`X` y `Eraser`).
@@ -190,8 +190,8 @@ I1 a I6c pasaron las pruebas automáticas en 5.2. Los eventos de ventana no sust
 
 ### Base de trabajo
 
-1. Partir de la copia local v1.10.14 y conservar las suites históricas, incluyendo `test_blender_v11014.py`, `viewport_workspace.py`, `test_blender_v1108.py`, `test_blender_v11011.py`, `test_blender_v11012.py`, `test_blender_v11013.py`, `viewport_transform_precision.py`, `viewport_scale_precision.py` y `viewport_add_menu.py`. Mantener el trabajo local hasta nueva indicación.
-2. Con Blender 5.2, `.\build.ps1` ejecuta 90 pruebas Rust y 32 suites Blender en la v1.10.14. Probar el ZIP con `python tests/run_viewport_qa.py --install-only`. Los recorridos sin argumentos y con `--mouse` abren ventanas. Respetar la preferencia del usuario de usar el monitor 2.
+1. Partir de la rama `codex/v1.10.15-l2` en v1.10.15 y conservar las suites históricas, incluyendo `test_blender_v11015.py`, `test_blender_v11014.py`, `viewport_workspace.py`, `test_blender_v1108.py`, `test_blender_v11011.py`, `test_blender_v11012.py`, `test_blender_v11013.py`, `viewport_transform_precision.py`, `viewport_scale_precision.py` y `viewport_add_menu.py`. Mantener el trabajo local hasta nueva indicación.
+2. Con Blender 5.2, `.\build.ps1` ejecuta 91 pruebas Rust y 33 suites Blender en la v1.10.15. Probar el ZIP con `python tests/run_viewport_qa.py --install-only`. Los recorridos sin argumentos y con `--mouse` abren ventanas. Respetar la preferencia del usuario de usar el monitor 2.
 3. Si hay Blender 4.2, apuntar `BLENDER_EXE` a su ejecutable, repetir `--install-only` y ejecutar las suites v182 y v190–v194 en segundo plano. Registrar versión y resultados. No deducir compatibilidad a partir de Blender 4.4.3.
 4. En el perfil habitual, revisar la selección por caja, el menú radial, Mirror con Ctrl, el panel inferior izquierdo y el sombreado de polígonos. Comparar el panel con F9 en la misma esquina. Comprobar el rechazo de un radio insuficiente sin perder la operación previa.
 5. Diagnóstico R de aristas y Ctrl+R completado. Consultar [resultados y reproducción](render_engine_spec.md#8-fase-r). El fallo original no apareció con los paquetes probados.
@@ -243,6 +243,7 @@ I1 a I6c pasaron las pruebas automáticas en 5.2. Los eventos de ventana no sust
 | v1.10.12 | K12, precisión de Scale por dimensión, pullback lineal y política híbrida | 90 pruebas Rust, 30 suites Blender 5.2, 4 offline, Blender 4.4.3 y 9 recorridos Viewport |
 | v1.10.13 | K13, menú modal `Shift+A` en 2 columnas inmune al hover + `VIEW3D_MT_sketch_add` compacto + validación J6/R | 90 pruebas Rust, 31 suites Blender 5.2, 4 offline, Blender 4.4.3, `--add-menu`, `--draw`, `--mouse` y 4 variantes `viewport_sections.py` |
 | v1.10.14 | L1, entrada a grupos con Enter, barra contextual y atajos | 90 pruebas Rust, 32 suites Blender 5.2, 4 offline, recorridos de viewport y L1 en Blender 4.4.3 |
+| v1.10.15 | L2, Offset múltiple, Bevel con Tab y visibilidad de vértices | 91 pruebas Rust, 33 suites Blender 5.2, 4 offline, recorridos de viewport y prueba de vértices en Blender 4.4.3 |
 
 ## 2. Riesgos pendientes
 
