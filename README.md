@@ -2,6 +2,23 @@
 
 Motor de modelado topológico no-manifold estilo SketchUp integrado como extensión nativa para Blender, con núcleo geométrico en **Rust (`f64` + PyO3 `abi3-py311`)** y puente de alto rendimiento con `foreach_set` hacia **Blender**.
 
+## v1.10.19 · L6 · Transformaciones rápidas (fuentes en revisión)
+
+Dentro de un grupo, selecciona la geometría y usa estos atajos. Confirma con clic o Enter. Esc cancela.
+
+| Atajo | Uso |
+|---|---|
+| G | Mueve en el plano de la vista sin imanes automáticos. Pulsa X, Y o Z para un eje o Shift con la letra para excluirlo. Con B elige el punto base y después el destino con imanes. |
+| G G | Desliza vértices o aristas por aristas vecinas. Mueve el ratón hacia el lado deseado y escribe, por ejemplo, `0.5` para llegar a la mitad de cada recorrido. |
+| R | Rota alrededor de la selección. Pulsa R otra vez para activar Trackball y mueve el ratón horizontal y verticalmente. X, Y o Z vuelven a un eje. |
+| Shift+R | Activa Rotate. Marca el centro, la dirección inicial y la final. X/→, Y/← y Z/↑ fijan el eje antes o después de marcar el centro. |
+| S | Escala con respecto al pivote. Sigue disponible el aplanado con 0 y la entrada de medidas. |
+| R B o S B | Haz clic en el origen y después en el extremo de referencia. Marca el destino con un tercer clic o escribe el valor y pulsa Enter. |
+
+Con **S B**, `2` duplica la distancia y `3cm` fija la distancia final entre los puntos en tres centímetros. Con **R B**, `90` indica un cuarto de vuelta en el sentido elegido. **M** mantiene Move de dos puntos con Ctrl para copia, Alt para instancia de grupo y series `*5` o `/5`.
+
+El deslizamiento necesita recorridos visibles para todos los vértices afectados. No se aplica a caras ni a grupos cerrados. En cruces complejos revisa la línea amarilla antes de confirmar. Es una implementación CAD propia. Aún falta probar la integración con Rust y la interacción real en Blender 5.2. Consulta [el registro de pruebas](agents/progress.md).
+
 ## v1.10.18 · L5 · Conversión de mallas (fuentes en revisión)
 
 **Guarda una copia del archivo antes de desactivar BlendSketch.** Al desmarcarlo en Preferencias, los grupos CAD locales editables del archivo abierto, incluidas otras escenas, pasan a mallas nativas. La conversión descarta el grafo CAD, las guías, cotas y cortes propios. Reactivar la extensión no recupera esos datos. El complemento no guarda archivos automáticamente. Recargar los scripts conserva el modelo CAD.

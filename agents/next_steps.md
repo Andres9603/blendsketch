@@ -1,11 +1,11 @@
 # BlendSketch — Plan de Continuación (`next_steps.md`)
 
-> **Base v1.10.18 (L3–L5 en revisión de fuentes)** · 2026-12-31. Conservar v1.10.14 como referencia.
+> **Base v1.10.19 (L3–L6 en revisión de fuentes)** · 2026-12-31. Conservar v1.10.14 como referencia.
 > Leer [agents.md](agents.md), [progress.md](progress.md) y [render_engine_spec.md](render_engine_spec.md).
 
 ## Nuevo plan prioritario · Fase L (`L1`–`L6`, solicitudes del usuario)
 
-L1 y L2 están completadas. Validar **L3–L5 con el nuevo núcleo**. Después siguen L6 y las verificaciones anteriores del teclado físico, Fase 3 y Blender 4.2.
+L1 y L2 están completadas. Validar **L3–L6 con el nuevo núcleo**. Después siguen las verificaciones anteriores del teclado físico, Fase 3 y Blender 4.2.
 
 ### L1 completada (`v1.10.14`) · Limpieza de interfaz, nombres, atajos y entrada a grupos
 - [x] **Quitar prefijo `Sketch `** de los nombres visibles de herramientas (`Bevel`, `Line`, `Move / Array`, etc.) sincronizando `SKETCH_WORKSPACE_TOOL_LABELS` y sus keymaps.
@@ -47,12 +47,15 @@ Fuentes implementadas. La prueba de Blender con sustituto del núcleo no cubre e
 - [ ] Validar en escenas desechables grupos anidados, instancias seleccionadas parcialmente, cortes con huecos, aristas sueltas, PBR, UV antes y después de una edición, normales, Undo/Redo y rendimiento en mallas densas. Comprobar el manejo de errores ante grafos dañados.
 - [ ] Validar el ZIP antes de distribuirlo. No confundir las fuentes con un instalador.
 
-### L6 (`v1.10.19`) · Transformaciones estilo Blender (`G`/`G+G`, `R`/`R+R`, `S` + punto base `B`) y `Rotate` SketchUp
-- [ ] **Corregir herramienta `Rotate` (`Shift+R`):** anclaje exacto en el punto clicado y lectura fiable de ejes `X`/`Y`/`Z` y flechas `↑`/`→`/`←`.
-- [ ] **`R` y `R+R` estilo Blender:** rotación rápida fiel a Blender + **`R+R` Trackball** (rotación libre esférica).
-- [ ] **`G` y `G+G` estilo Blender:** traslación fiel a Blender + **`G+G` Edge/Vertex Slide** (deslizado sobre aristas adyacentes), manteniendo el flujo 2-puntos/array de SketchUp en la herramienta `Move`.
-- [ ] **`S` estilo Blender:** escala rápida fiel a Blender.
-- [ ] **Punto base `B` en `G`/`R`/`S` y referencia en 3 puntos (`R` y `S`):** `B` elige origen (1er clic) y punto final de referencia (2do clic); en `R` el 3er clic/valor fija destino o ángulo; en `S` el 3er clic/valor fija destino, factor o medida exacta (p. ej. `3cm` entre el punto 1 y el punto 2).
+### L6 (`v1.10.19`) · Transformaciones rápidas y referencias
+
+Implementación en fuentes. Pendientes de integración y QA en perfil temporal.
+
+- [ ] Ejecutar `cargo test --locked --no-default-features` desde rust_core y compilar la extensión Windows x64. Probar `tests/test_blender_v11019.py` sin `--stub` junto con L3–L5. No reutilizar el .pyd anterior.
+- [ ] En Blender 5.2 verificar G sin saltos, G B con destino magnético, X/Y/Z, planos y desplazamiento escrito. Probar M, Ctrl, Alt, Alt+D, *5 y /5. Repetir las suites de copias, instancias y precisión de transformaciones.
+- [ ] En G G probar vértices y aristas de distinta longitud, cruces, extremos, selección parcial, proyección de canto, materiales, Esc, F9 y Undo/Redo. La elección depende de la dirección proyectada y requiere un recorrido por vértice.
+- [ ] Probar Shift+R sin imán, sobre cara y vértice, eje antes y después del clic, flechas y copias radiales. Comparar R, R R y R B en vista ortográfica y perspectiva, incluyendo grupos reflejados y con escala desigual.
+- [ ] Probar S B con tres puntos, factor, longitud exacta y restricciones. Conservar S 0, S -1, la jaula y las regresiones K12. Revisar dos vistas y teclado latinoamericano. Validar el instalador antes de distribuir.
 
 ## Pendientes posteriores (después de Fase L · plan previo conservado)
 
@@ -201,7 +204,7 @@ I1 a I6c pasaron las pruebas automáticas en 5.2. Los eventos de ventana no sust
 
 ### Base de trabajo
 
-1. Partir de la rama `codex/v1.10.18-l5` en v1.10.18, verificar L3–L5 antes de L6 y conservar las suites históricas, incluyendo `test_blender_v11015.py`, `test_blender_v11014.py`, `viewport_workspace.py`, `test_blender_v1108.py`, `test_blender_v11011.py`, `test_blender_v11012.py`, `test_blender_v11013.py`, `viewport_transform_precision.py`, `viewport_scale_precision.py` y `viewport_add_menu.py`. Mantener las versiones en ramas separadas de main.
+1. Partir de la rama `codex/v1.10.19-l6` en v1.10.19, verificar L3–L6 antes de distribuir y conservar las suites históricas, incluyendo `test_blender_v11015.py`, `test_blender_v11014.py`, `viewport_workspace.py`, `test_blender_v1108.py`, `test_blender_v11011.py`, `test_blender_v11012.py`, `test_blender_v11013.py`, `viewport_transform_precision.py`, `viewport_scale_precision.py` y `viewport_add_menu.py`. Mantener las versiones en ramas separadas de main.
 2. Con Blender 5.2, `.\build.ps1` ejecuta 91 pruebas Rust y 33 suites Blender en la v1.10.15. Probar el ZIP con `python tests/run_viewport_qa.py --install-only`. Los recorridos sin argumentos y con `--mouse` abren ventanas. Respetar la preferencia del usuario de usar el monitor 2.
 3. Si hay Blender 4.2, apuntar `BLENDER_EXE` a su ejecutable, repetir `--install-only` y ejecutar las suites v182 y v190–v194 en segundo plano. Registrar versión y resultados. No deducir compatibilidad a partir de Blender 4.4.3.
 4. En el perfil habitual, revisar la selección por caja, el menú radial, Mirror con Ctrl, el panel inferior izquierdo y el sombreado de polígonos. Comparar el panel con F9 en la misma esquina. Comprobar el rechazo de un radio insuficiente sin perder la operación previa.

@@ -1,9 +1,12 @@
 """Mover y rotar con copias y matrices de repetición."""
+import json
 import math
+
 import bpy
 from bpy_extras import view3d_utils
 from mathutils import Matrix, Vector
 
+from . import quick
 from ..transform_history import capture_transform, replay_transform, draw_array
 from ..hierarchy import (
     KERNEL,
@@ -130,6 +133,8 @@ class SKETCH_OT_move_array(bpy.types.Operator):
     bl_options = {'REGISTER', 'UNDO'}
 
 
+    slide_paths: bpy.props.StringProperty(options={'HIDDEN', 'SKIP_SAVE'})
+    slide_factor: bpy.props.FloatProperty(name="Deslizamiento", min=0., max=1., options={'SKIP_SAVE'})
     displacement: bpy.props.FloatVectorProperty(name="Desplazamiento", subtype='TRANSLATION', unit='LENGTH')
     linked: bpy.props.BoolProperty(name="Instancia vinculada", options={'SKIP_SAVE'})
     group_mode: bpy.props.BoolProperty(options={'HIDDEN', 'SKIP_SAVE'})
@@ -147,6 +152,9 @@ class SKETCH_OT_move_array(bpy.types.Operator):
         return replay_transform(self, context)
 
     def draw(self, context):
+        if self.slide_paths:
+            self.layout.prop(self, "slide_factor")
+            return
         self.layout.prop(self, "displacement")
         if not self.vertex_only:
             draw_array(self, self.layout)
@@ -154,6 +162,11 @@ class SKETCH_OT_move_array(bpy.types.Operator):
                 self.layout.prop(self, "linked")
 
     def _replay(self, context, params):
+        if self.slide_paths:
+            if not self.element_mode:
+                raise ValueError("Solo se desliza geometría editable")
+            self._commit_slide()
+            return
         self.group_mode = not self.element_mode
         if self.linked and self.element_mode:
             raise ValueError("Las instancias requieren un grupo cerrado")
@@ -166,7 +179,7 @@ class SKETCH_OT_move_array(bpy.types.Operator):
 
     def _world_delta_to_local(self, delta_world: Vector) -> list[float]:
         inv_m = self.orig_matrix.inverted_safe()
-        d_loc = (inv_m @ (self.base_pt + delta_world)) - (inv_m @ self.base_pt)
+        d_loc = inv_m.to_3x3() @ delta_world
         return [float(d_loc.x), float(d_loc.y), float(d_loc.z)]
 
     def _clear_spawned_instances(self):
@@ -255,49 +268,62 @@ class SKETCH_OT_move_array(bpy.types.Operator):
         OVERLAY_STATE.measure_error = ""
         self.pending_array = None
         self.preview_delta = None
-        res = solve_viewport_snap(
-            context, mx, my,
-            start_pt=self.base_pt,
-            locked_axis=eff_ax,
-            custom_axis_dir=eff_cdir,
-        )
-        self.last_snap = res
-        pt = update_overlay_from_snap(
-            res,
-            start_pt=self.base_pt,
-            axis_locked=(eff_ax != 0),
-            typed_buffer=self.typed_buffer,
-            typed_prompt="Distancia / *N / /N",
-            custom_axis_vec=eff_cdir,
-            locked_axis_code=eff_ax,
-        )
-        _ow, xw, yw, zw, _ = get_working_axes_world(context, self.target_obj)
-        if pt is not None:
-            self.current_pt = pt
+        if getattr(self, "free_grab", False):
+            _, xw, yw, zw, _ = get_working_axes_world(context, self.target_obj)
+            delta = quick.grab_delta(context, self.press_mouse, (mx,my), self.base_pt,
+                                     eff_ax, (xw,yw,zw), eff_cdir)
+            self.current_pt = self.base_pt + delta
+            OVERLAY_STATE.start_pt = self.base_pt
+            OVERLAY_STATE.current_pt = self.current_pt
+            OVERLAY_STATE.hover_visible = True
+            OVERLAY_STATE.snap_kind = "NONE"
+            OVERLAY_STATE.axis_locked = bool(eff_ax)
+            OVERLAY_STATE.locked_axis_code = eff_ax
+            OVERLAY_STATE.typed_prompt = "Distancia"
         else:
-            if eff_ax in (-1, -2, -3):
-                p_norm = {-1: xw, -2: yw, -3: zw}[eff_ax]
-                pt_sky = intersect_ray_plane(context, mx, my, self.base_pt, p_norm)
+            res = solve_viewport_snap(
+                context, mx, my,
+                start_pt=self.base_pt,
+                locked_axis=eff_ax,
+                custom_axis_dir=eff_cdir,
+            )
+            self.last_snap = res
+            pt = update_overlay_from_snap(
+                res,
+                start_pt=self.base_pt,
+                axis_locked=(eff_ax != 0),
+                typed_buffer=self.typed_buffer,
+                typed_prompt="Distancia / *N / /N",
+                custom_axis_vec=eff_cdir,
+                locked_axis_code=eff_ax,
+            )
+            _ow, xw, yw, zw, _ = get_working_axes_world(context, self.target_obj)
+            if pt is not None:
+                self.current_pt = pt
             else:
-                view_dir = view3d_utils.region_2d_to_vector_3d(
-                    context.region, context.region_data, (mx, my)
-                ).normalized()
-                pt_sky = intersect_ray_plane(context, mx, my, self.base_pt, view_dir)
-                if pt_sky is not None and eff_ax in (1, 2, 3, 4):
-                    ax_v = (
-                        eff_cdir.normalized()
-                        if (eff_ax == 4 and eff_cdir is not None and eff_cdir.length > 1e-6)
-                        else (xw, yw, zw)[eff_ax - 1]
-                    )
-                    if ax_v.length > 0.5:
-                        pt_sky = self.base_pt + ax_v * (pt_sky - self.base_pt).dot(ax_v)
-            if pt_sky is not None:
-                self.current_pt = pt_sky
-                OVERLAY_STATE.hover_visible = True
-                OVERLAY_STATE.start_pt = self.base_pt.copy()
-                OVERLAY_STATE.current_pt = pt_sky
-                OVERLAY_STATE.axis_locked = eff_ax != 0
-                OVERLAY_STATE.locked_axis_code = int(eff_ax)
+                if eff_ax in (-1, -2, -3):
+                    p_norm = {-1: xw, -2: yw, -3: zw}[eff_ax]
+                    pt_sky = intersect_ray_plane(context, mx, my, self.base_pt, p_norm)
+                else:
+                    view_dir = view3d_utils.region_2d_to_vector_3d(
+                        context.region, context.region_data, (mx, my)
+                    ).normalized()
+                    pt_sky = intersect_ray_plane(context, mx, my, self.base_pt, view_dir)
+                    if pt_sky is not None and eff_ax in (1, 2, 3, 4):
+                        ax_v = (
+                            eff_cdir.normalized()
+                            if (eff_ax == 4 and eff_cdir is not None and eff_cdir.length > 1e-6)
+                            else (xw, yw, zw)[eff_ax - 1]
+                        )
+                        if ax_v.length > 0.5:
+                            pt_sky = self.base_pt + ax_v * (pt_sky - self.base_pt).dot(ax_v)
+                if pt_sky is not None:
+                    self.current_pt = pt_sky
+                    OVERLAY_STATE.hover_visible = True
+                    OVERLAY_STATE.start_pt = self.base_pt.copy()
+                    OVERLAY_STATE.current_pt = pt_sky
+                    OVERLAY_STATE.axis_locked = eff_ax != 0
+                    OVERLAY_STATE.locked_axis_code = int(eff_ax)
 
         mouse_delta = (
             (self.current_pt - self.base_pt)
@@ -414,6 +440,8 @@ class SKETCH_OT_move_array(bpy.types.Operator):
             if len(self.move_groups) > 1:
                 target_kind = f"{len(self.move_groups)} grupos"
             hints = "Ctrl/C Copiar" if self.element_mode else "Ctrl/C Copiar · Alt Instancia"
+            if getattr(self, "free_grab", False):
+                hints = "G Deslizar · B Punto base · " + hints
             dist_txt = f"{self.typed_buffer}_" if self.typed_buffer else f"{(delta.length if delta is not None else 0.0):.4f} m"
             context.area.header_text_set(
                 f"{mode_txt} · {target_kind} · {dist_txt} · {axis_names.get(eff_ax, 'Libre')}  |  "
@@ -654,6 +682,14 @@ class SKETCH_OT_move_array(bpy.types.Operator):
         self.last_mouse = (mx, my)
         self.pointer_moved = False
         self.invoked_by_key = event.type != 'LEFTMOUSE'
+        self.free_grab = self.invoked_by_key and not self.linked
+        self.picking_base = False
+        self.slide = None
+        self.slide_paths = ""
+        if self.free_grab:
+            centroid = KERNEL.selection_centroid(self.ctx_id) if self.element_mode else None
+            self.base_pt = self.orig_matrix @ Vector(centroid if centroid is not None else (0.,0.,0.))
+            self.current_pt = self.base_pt.copy()
 
         OVERLAY_STATE.clear()
         OVERLAY_STATE.modal_active = True
@@ -662,6 +698,74 @@ class SKETCH_OT_move_array(bpy.types.Operator):
         context.window_manager.modal_handler_add(self)
         context.area.tag_redraw()
         return {'RUNNING_MODAL'}
+
+    def _commit_slide(self):
+        paths = [tuple(path) for path in json.loads(self.slide_paths)]
+        KERNEL.apply_slide(self.ctx_id, paths, float(self.slide_factor))
+        self.element_modified = True
+        sync_rust_to_blender_mesh(self.target_obj, self.ctx_id)
+
+    def _quick_event(self, context, event):
+        if event.type in {'ESC','RIGHTMOUSE'}:
+            return None
+        if quick.pressed(event, 'G') and self.slide is None and not self.picking_base:
+            if not self.element_mode:
+                self.report({'INFO'}, "Entra al grupo y selecciona vértices o aristas")
+                return quick.RUN
+            try:
+                self.slide = quick.Slide(context, self.orig_matrix, KERNEL.slide_rails(self.ctx_id),
+                                         self.last_mouse, KERNEL.slide_edges(self.ctx_id))
+            except ValueError as error:
+                self.report({'INFO'}, str(error))
+                return quick.RUN
+            self.copy_mode = False
+            self.typed_buffer = ''
+            OVERLAY_STATE.move_preview = None
+            OVERLAY_STATE.hover_visible = False
+        if self.slide is not None:
+            slide = self.slide
+            if event.type in {'MOUSEMOVE','LEFTMOUSE'}:
+                self.last_mouse = (event.mouse_region_x, event.mouse_region_y)
+            if event.value == 'PRESS':
+                ch = '.' if event.type == 'COMMA' else DIGIT_KEY_MAP.get(event.type)
+                if ch and ch != '-':
+                    slide.text += ch
+                elif event.type == 'BACK_SPACE':
+                    slide.text = slide.text[:-1]
+            slide.refresh(context, self.last_mouse)
+            if event.type in {'RET','NUMPAD_ENTER','LEFTMOUSE'} and event.value == 'PRESS' and slide.factor:
+                self.slide_paths = json.dumps(slide.paths)
+                self.slide_factor = slide.factor
+                try:
+                    self._commit_slide()
+                except ValueError as exc:
+                    self.report({'WARNING'}, str(exc))
+                    return quick.RUN
+                self._cleanup(context)
+                return {'FINISHED'}
+            return quick.RUN
+        if quick.pressed(event, 'B'):
+            if not self.element_mode:
+                for obj, original in self.move_groups:
+                    set_object_world_matrix(obj, original)
+                self.live_move = False
+            self.picking_base = True
+            self.typed_buffer = ""
+        if self.picking_base:
+            if event.type in {'MOUSEMOVE','LEFTMOUSE'}:
+                self.last_mouse = (event.mouse_region_x, event.mouse_region_y)
+            pt = quick.point(context, self.last_mouse, self.base_pt)
+            quick.guide(context, pt, "Mover · Elige el punto base")
+            if event.type == 'LEFTMOUSE' and event.value == 'PRESS':
+                self.base_pt = self.current_pt = pt
+                source = json.loads(self.operation_source)
+                source["parameters"]["base"] = list(pt)
+                self.operation_source = json.dumps(source, separators=(",",":"))
+                self.press_mouse = self.last_mouse
+                self.pointer_moved = self.picking_base = self.free_grab = False
+                self._refresh_dragging(context, *self.last_mouse)
+            return quick.RUN
+        return None
 
     def modal(self, context, event):
         if event.type == 'MOUSEMOVE':
@@ -672,6 +776,10 @@ class SKETCH_OT_move_array(bpy.types.Operator):
                 or get_active_sketch_tool_id(context) != self.owner_tool):
             self.cancel(context)
             return {'CANCELLED'} if self.phase == "DRAGGING" else {'FINISHED'}
+        if self.phase == "DRAGGING" and self.invoked_by_key and event.type not in NAVIGATION_EVENTS:
+            result = self._quick_event(context, event)
+            if result is not None:
+                return result
         # Only a standalone Alt tap toggles linking. Alt+D's key-up, Alt+Z
         # and navigation gestures must leave the current mode untouched.
         if self.phase == "DRAGGING" and event.type in {'LEFT_ALT', 'RIGHT_ALT'}:
@@ -700,6 +808,8 @@ class SKETCH_OT_move_array(bpy.types.Operator):
                 return {'FINISHED', 'PASS_THROUGH'}
 
         if event.type in {'LEFT_SHIFT', 'RIGHT_SHIFT'} and self.phase == "DRAGGING":
+            if self.free_grab:
+                return quick.RUN
             if event.value == 'PRESS' and self.locked_axis == 0:
                 ax_s, dir_s = compute_direction_lock_from_state(self.last_snap, self.base_pt, self.current_pt)
                 self.shift_locked_axis = ax_s
@@ -800,7 +910,10 @@ class SKETCH_OT_move_array(bpy.types.Operator):
         if event.type == 'LEFTMOUSE' and event.value == 'PRESS':
             if self.phase == "DRAGGING":
                 self.last_mouse = (float(event.mouse_region_x), float(event.mouse_region_y))
-                self.press_mouse = self.last_mouse
+                if not self.free_grab:
+                    self.press_mouse = self.last_mouse
+                else:
+                    self.pointer_moved = True
                 self._refresh_dragging(context, *self.last_mouse)
                 return self._accept_drag(context)
             return self._accept_post_array(context, finish_on_apply=True)
@@ -873,6 +986,7 @@ class SKETCH_OT_rotate_array(bpy.types.Operator):
     bl_options = {'REGISTER', 'UNDO'}
 
 
+    from_protractor: bpy.props.BoolProperty(options={'HIDDEN', 'SKIP_SAVE'})
     angle: bpy.props.FloatProperty(name="Ángulo", subtype='ANGLE', unit='ROTATION')
     rotation_axis: bpy.props.FloatVectorProperty(name="Eje mundial", default=(0., 0., 1.))
     pivot: bpy.props.FloatVectorProperty(name="Pivote mundial", subtype='TRANSLATION', unit='LENGTH')
@@ -951,6 +1065,12 @@ class SKETCH_OT_rotate_array(bpy.types.Operator):
                 if context.view_layer is not None:
                     context.view_layer.update()
 
+    def _rotation_basis(self):
+        matrix = self.orig_matrix.to_3x3()
+        if abs(matrix.determinant()) < 1e-15:
+            return None
+        return [float(x) for col in matrix.col for x in col]
+
     def _rotation_world_matrix(self, angle_rad: float) -> Matrix:
         rot_m = Matrix.Rotation(angle_rad, 4, self.axis_world)
         t_to = Matrix.Translation(self.center_pt)
@@ -975,13 +1095,13 @@ class SKETCH_OT_rotate_array(bpy.types.Operator):
             ax_arr = [float(ax_loc.x), float(ax_loc.y), float(ax_loc.z)]
 
             if not self.copy_mode:
-                KERNEL.apply_rotate_selection(self.ctx_id, c_arr, ax_arr, [float(self.committed_angle_rad)], False)
+                KERNEL.apply_rotate_selection(self.ctx_id, c_arr, ax_arr, [float(self.committed_angle_rad)], False, self._rotation_basis())
             else:
                 angles = [
                     float(self.committed_angle_rad * (float(i) if self.array_mode == 'MUL' else (float(i) / float(self.array_count))))
                     for i in range(1, self.array_count + 1)
                 ]
-                KERNEL.apply_rotate_selection(self.ctx_id, c_arr, ax_arr, angles, True)
+                KERNEL.apply_rotate_selection(self.ctx_id, c_arr, ax_arr, angles, True, self._rotation_basis())
             sync_rust_to_blender_mesh(self.target_obj, self.ctx_id)
             self.element_modified = True
             OVERLAY_STATE.extra_3d_batches = []
@@ -1004,15 +1124,9 @@ class SKETCH_OT_rotate_array(bpy.types.Operator):
         refresh_scene_attenuation(context)
 
     def _refresh_step1_arm(self, context, mx: float, my: float):
-        snap = solve_viewport_snap(context, mx, my)
-        pt = None
-        if snap is not None and snap.valid and snap.snap_kind not in ("NONE", "ON_FACE", "AXIS"):
-            raw = Vector(snap.world_pos)
-            pt = raw - self.axis_world * (raw - self.center_pt).dot(self.axis_world)
-        else:
-            pt = intersect_ray_plane(context, mx, my, self.center_pt, self.axis_world)
-
-        if pt is not None and (pt - self.center_pt).length > 1e-5:
+        pt, exact = quick.arm(context, self.center_pt, self.axis_world, (mx,my))
+        self.arm_valid = (pt - self.center_pt).length > 1e-5
+        if self.arm_valid:
             self.ref_arm_dir = (pt - self.center_pt).normalized()
 
         rad_vis = self._protractor_world_radius(context)
@@ -1025,7 +1139,7 @@ class SKETCH_OT_rotate_array(bpy.types.Operator):
         OVERLAY_STATE.hover_visible = True
         OVERLAY_STATE.start_pt = None
         OVERLAY_STATE.current_pt = arm_end
-        OVERLAY_STATE.snap_kind = snap.snap_kind if (snap and snap.valid) else "NONE"
+        OVERLAY_STATE.snap_kind = "ENDPOINT" if exact else "NONE"
         OVERLAY_STATE.label = "Brazo 0°"
         OVERLAY_STATE.extra_3d_batches = batches
 
@@ -1035,30 +1149,28 @@ class SKETCH_OT_rotate_array(bpy.types.Operator):
             )
 
     def _refresh_step2_rotate(self, context, mx: float, my: float):
-        snap = solve_viewport_snap(context, mx, my)
-        snapped_exact = False
-        if snap is not None and snap.valid and snap.snap_kind not in ("NONE", "ON_FACE", "AXIS"):
-            raw = Vector(snap.world_pos)
-            pt = raw - self.axis_world * (raw - self.center_pt).dot(self.axis_world)
-            snapped_exact = True
+        if self.trackball:
+            self.axis_world, ang = quick.trackball(context.region_data, self.track_origin, (mx,my))
+            if self.axis_world.length < 1e-6:
+                self.axis_world = self.view_axis.copy()
+            self.ref_arm_dir = self.axis_world.orthogonal().normalized()
+        elif self.quick_rotate:
+            ang = quick.screen_angle(context, self.center_pt, self.rotation_origin, (mx,my))
+            if self.axis_world.dot(self.view_axis) < 0:
+                ang = -ang
         else:
-            pt = intersect_ray_plane(context, mx, my, self.center_pt, self.axis_world)
-
-        if pt is not None and (pt - self.center_pt).length > 1e-5:
+            pt, exact = quick.arm(context, self.center_pt, self.axis_world, (mx,my))
             cur_dir = (pt - self.center_pt).normalized()
-            v_ortho = self.axis_world.cross(self.ref_arm_dir).normalized()
-            ang = math.atan2(cur_dir.dot(v_ortho), cur_dir.dot(self.ref_arm_dir))
-            # Imán angular cada 15° si no está enganchado a un vértice exacto
-            if not snapped_exact:
+            ang = math.atan2(cur_dir.dot(self.axis_world.cross(self.ref_arm_dir)),
+                             cur_dir.dot(self.ref_arm_dir))
+            if not exact and not self.reference_rotation:
                 deg = math.degrees(ang)
-                nearest_15 = round(deg / 15.0) * 15.0
+                nearest_15 = round(deg / 15.) * 15.
                 if abs(deg - nearest_15) <= 1.8:
                     ang = math.radians(nearest_15)
-            self.mouse_angle_rad = ang
-            if ang < -1e-6:
-                self.last_angle_sign = -1.0
-            elif ang > 1e-6:
-                self.last_angle_sign = 1.0
+        self.mouse_angle_rad = ang
+        if abs(ang) > 1e-6:
+            self.last_angle_sign = math.copysign(1., ang)
 
         OVERLAY_STATE.measure_error = ""
         OVERLAY_STATE.move_preview = None
@@ -1089,7 +1201,11 @@ class SKETCH_OT_rotate_array(bpy.types.Operator):
                 OVERLAY_STATE.measure_error = err
             else:
                 mouse_sign = -1.0 if mouse_ang < -1e-6 else (1.0 if mouse_ang > 1e-6 else getattr(self, "last_angle_sign", 1.0))
-                eff_ang = -abs(ang_rad) if self.typed_buffer.lstrip().startswith('-') else (abs(ang_rad) * mouse_sign)
+                if (self.quick_rotate and self.plane_code and not self.copy_mode
+                        and not any(mark in self.typed_buffer for mark in (":","%"))):
+                    eff_ang = ang_rad
+                else:
+                    eff_ang = -abs(ang_rad) if self.typed_buffer.lstrip().startswith('-') else abs(ang_rad)*mouse_sign
 
         self.effective_angle_rad = eff_ang
         self.current_angle_rad = eff_ang if eff_ang is not None else mouse_ang
@@ -1122,6 +1238,7 @@ class SKETCH_OT_rotate_array(bpy.types.Operator):
                     [float(ax_loc.x), float(ax_loc.y), float(ax_loc.z)],
                     float(eff_ang),
                     bool(eff_copy),
+                    self._rotation_basis(),
                 )
                 if len(pts_loc) >= 2:
                     pts_w = [self.orig_matrix @ Vector(p) for p in pts_loc]
@@ -1152,6 +1269,12 @@ class SKETCH_OT_rotate_array(bpy.types.Operator):
 
         if context.area is not None:
             mode_txt = "COPIA RADIAL" if eff_copy else "ROTAR"
+            if self.trackball:
+                mode_txt = "TRACKBALL"
+            elif self.quick_rotate:
+                mode_txt += " · R Trackball · B Referencia"
+            if self.plane_code:
+                mode_txt += " · " + " XYZ"[self.plane_code]
             if self.typed_buffer:
                 err_txt = f" ({OVERLAY_STATE.measure_error})" if OVERLAY_STATE.measure_error else ""
                 ang_txt = f"{self.typed_buffer}_{err_txt}"
@@ -1311,10 +1434,14 @@ class SKETCH_OT_rotate_array(bpy.types.Operator):
         self.target_obj = target
         self.orig_matrix = get_effective_world_matrix(target)
 
-        invoked_by_key = event.type != 'LEFTMOUSE'
-        picked_face, _, _ = pick_viewport_face(context, mx, my)
-        pre_snap = solve_viewport_snap(context, mx, my)
-
+        initial_axis = _axis_code_from_key_event(event) if self.from_protractor else None
+        invoked_by_key = not self.from_protractor and event.type != 'LEFTMOUSE'
+        self.quick_rotate = invoked_by_key
+        self.reference_rotation = False
+        self.trackball = False
+        self.rotation_origin = (mx, my)
+        self.view_axis = context.region_data.view_matrix.to_3x3().row[2].normalized()
+        self.arm_valid = False
         if invoked_by_key:
             # Modo Rotar Rápido estilo Blender (`R`): pivota sobre el centroide de la selección y rota en vivo!
             if self.element_mode:
@@ -1326,21 +1453,16 @@ class SKETCH_OT_rotate_array(bpy.types.Operator):
                     self.center_pt = self.orig_matrix @ ((b_loc[0] + b_loc[1]) * 0.5)
                 else:
                     self.center_pt = self.orig_matrix.translation.copy()
-            view_fwd = (context.region_data.view_matrix.inverted_safe().to_3x3() @ Vector((0.0, 0.0, 1.0))).normalized()
             self.plane_code = 0
-            self.axis_world = view_fwd if view_fwd.length > 0.5 else Vector((0.0, 0.0, 1.0))
+            self.axis_world = self.view_axis.copy()
         else:
-            if pre_snap is not None and pre_snap.valid:
-                self.center_pt = Vector(pre_snap.world_pos)
-            elif self.element_mode:
-                cent = KERNEL.selection_centroid(self.ctx_id)
-                self.center_pt = self.orig_matrix @ Vector(cent if cent is not None else (0.0, 0.0, 0.0))
-            else:
-                self.center_pt = self.orig_matrix.translation.copy()
-
-            if picked_face is not None:
+            face, _, _ = pick_viewport_face(context, mx, my, allow_closed_reference=True)
+            self.center_pt = quick.point(context, (mx,my), context.region_data.view_location, face=face)
+            if initial_axis:
+                self._set_axis_plane(initial_axis)
+            elif face is not None:
                 self.plane_code = 0
-                self.axis_world = Vector(picked_face.normal_world).normalized()
+                self.axis_world = Vector(face.normal_world).normalized()
             else:
                 self._set_axis_plane(3)
 
@@ -1364,7 +1486,7 @@ class SKETCH_OT_rotate_array(bpy.types.Operator):
         self.preview_sources = None
         self.live_rotate = False
         self.copy_mode = not self.vertex_only and bool(event.ctrl)
-        self.step = 2 if invoked_by_key else 1
+        self.step = 2 if invoked_by_key else (0 if initial_axis else 1)
         self.array_mode = 'MUL'
         self.array_count = 1
         self.spawned_instances = []
@@ -1374,7 +1496,9 @@ class SKETCH_OT_rotate_array(bpy.types.Operator):
         OVERLAY_STATE.clear()
         OVERLAY_STATE.modal_active = True
         OVERLAY_STATE.track_measurement(context, event)
-        if self.step == 2:
+        if self.step == 0:
+            quick.guide(context, self.center_pt, "Rotar · Elige el centro")
+        elif self.step == 2:
             self._refresh_step2_rotate(context, *self.last_mouse)
         else:
             self._refresh_step1_arm(context, *self.last_mouse)
@@ -1390,6 +1514,40 @@ class SKETCH_OT_rotate_array(bpy.types.Operator):
         if event.type in NAVIGATION_EVENTS or (event.alt and event.type == 'Z'):
             return {'PASS_THROUGH'}
 
+        if self.step != 3 and quick.pressed(event, 'B'):
+            if not self.element_mode:
+                set_object_world_matrix(self.target_obj, self.orig_matrix)
+                self.live_rotate = False
+            self.step = 0
+            self.typed_buffer = ""
+            self.quick_rotate = self.trackball = False
+            self.reference_rotation = True
+            if not self.plane_code:
+                self.axis_world = self.view_axis.copy()
+        if self.step == 0 and event.type not in {'ESC', 'RIGHTMOUSE'}:
+            axis = _axis_code_from_key_event(event)
+            if axis:
+                self._set_axis_plane(axis)
+            self.last_mouse = (event.mouse_region_x, event.mouse_region_y)
+            pivot = quick.point(context, self.last_mouse, self.center_pt)
+            quick.guide(context, pivot, "Rotar · Centro · " + (" XYZ"[self.plane_code] if self.plane_code else "Vista"))
+            if event.type == 'LEFTMOUSE' and event.value == 'PRESS':
+                self.center_pt = pivot
+                self.ref_arm_dir = self.axis_world.orthogonal().normalized()
+                self.step = 1
+                self._refresh_step1_arm(context, *self.last_mouse)
+            return quick.RUN
+
+        if self.step == 2 and self.quick_rotate and quick.pressed(event, 'R'):
+            self.trackball = not self.trackball
+            self.track_origin = self.last_mouse
+            self.rotation_origin = self.last_mouse
+            self.typed_buffer = ""
+            self.axis_world = self.view_axis.copy()
+            self.plane_code = 0
+            self._refresh_step2_rotate(context, *self.last_mouse)
+            return quick.RUN
+
         if self.step == 3 and event.value == 'PRESS':
             # End the operation before the next tool, F9 or Undo sees the event.
             if (event.type in {'F9', 'DEL', 'SPACE'}
@@ -1404,10 +1562,15 @@ class SKETCH_OT_rotate_array(bpy.types.Operator):
             self._refresh_step2_rotate(context, *self.last_mouse)
             return {'RUNNING_MODAL'}
 
-        if self.step in (1, 2) and not (event.type == 'X' and self.typed_buffer.isdigit()):
+        if self.step in (1, 2) and not (event.type == 'X' and self.copy_mode and self.typed_buffer.isdigit()):
             ax = _axis_code_from_key_event(event)
             if ax is not None:
-                self._set_axis_plane(ax)
+                self.trackball = False
+                if self.quick_rotate and self.plane_code == ax:
+                    self.plane_code = 0
+                    self.axis_world = self.view_axis.copy()
+                else:
+                    self._set_axis_plane(ax)
                 fallback = Vector((1.0, 0.0, 0.0)) if abs(self.axis_world.x) < 0.9 else Vector((0.0, 1.0, 0.0))
                 if abs(self.ref_arm_dir.dot(self.axis_world)) > 0.95:
                     self.ref_arm_dir = (fallback - self.axis_world * fallback.dot(self.axis_world)).normalized()
@@ -1460,6 +1623,9 @@ class SKETCH_OT_rotate_array(bpy.types.Operator):
             self.last_mouse = (float(event.mouse_region_x), float(event.mouse_region_y))
             if self.step == 1:
                 self._refresh_step1_arm(context, *self.last_mouse)
+                if not self.arm_valid:
+                    self.report({'INFO'}, "Marca un punto distinto del centro en el plano de giro")
+                    return quick.RUN
                 self.step = 2
                 self._refresh_step2_rotate(context, *self.last_mouse)
                 return {'RUNNING_MODAL'}

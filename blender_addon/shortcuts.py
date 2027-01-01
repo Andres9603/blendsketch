@@ -1113,7 +1113,7 @@ def _bind_all_slots_into_keymap(km):
             continue
         if km.name == tool_keymap_name("Flip 3D") and key == "L" and not (ctrl or shift or alt):
             continue
-        if km.name == tool_keymap_name("Section Plane") and not (ctrl or shift or alt) and key in {
+        if km.name in {tool_keymap_name("Section Plane"), tool_keymap_name("Rotate")} and not (ctrl or shift or alt) and key in {
             "X", "Y", "Z", "RIGHT_ARROW", "LEFT_ARROW", "UP_ARROW"
         }:
             continue

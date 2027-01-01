@@ -1705,6 +1705,29 @@ impl SketchKernel {
         }
     }
 
+    fn slide_rails(&self, ctx_id: u64) -> PyResult<Vec<operations::Rail>> {
+        let entry = self.contexts.get(&ctx_id)
+            .ok_or_else(|| PyValueError::new_err("Grupo inexistente"))?;
+        Ok(operations::slide_rails(&entry.graph, &entry.selection))
+    }
+
+    fn slide_edges(&self, ctx_id: u64) -> PyResult<Vec<(u64, u64)>> {
+        let entry = self.contexts.get(&ctx_id)
+            .ok_or_else(|| PyValueError::new_err("Grupo inexistente"))?;
+        Ok(entry.selection.edges.iter()
+            .filter_map(|id| entry.graph.edges.get(id).map(|edge| (edge.v1, edge.v2)))
+            .collect())
+    }
+
+    fn apply_slide(&mut self, ctx_id: u64, paths: Vec<(u64, u64)>, factor: f64) -> PyResult<()> {
+        let entry = self.contexts.get_mut(&ctx_id)
+            .ok_or_else(|| PyValueError::new_err("Grupo inexistente"))?;
+        operations::apply_slide(&mut entry.graph, &mut entry.selection, paths, factor)
+            .map_err(PyValueError::new_err)?;
+        entry.bump_revision();
+        Ok(())
+    }
+
     fn preview_move_selection(
         &self,
         ctx_id: u64,
@@ -1739,6 +1762,7 @@ impl SketchKernel {
         Ok(())
     }
 
+    #[pyo3(signature = (ctx_id, center_local, axis_local, angle_rad, copy_mode, basis=None))]
     fn preview_rotate_selection(
         &self,
         ctx_id: u64,
@@ -1746,6 +1770,7 @@ impl SketchKernel {
         axis_local: [f64; 3],
         angle_rad: f64,
         copy_mode: bool,
+        basis: Option<[f64; 9]>,
     ) -> Vec<[f32; 3]> {
         let Some(entry) = self.contexts.get(&ctx_id) else {
             return Vec::new();
@@ -1757,9 +1782,11 @@ impl SketchKernel {
             DVec3::from_array(axis_local),
             angle_rad,
             copy_mode,
+            basis.map(|m| DMat3::from_cols_array(&m)),
         )
     }
 
+    #[pyo3(signature = (ctx_id, center_local, axis_local, angles_rad, copy_mode, basis=None))]
     fn apply_rotate_selection(
         &mut self,
         ctx_id: u64,
@@ -1767,6 +1794,7 @@ impl SketchKernel {
         axis_local: [f64; 3],
         angles_rad: Vec<f64>,
         copy_mode: bool,
+        basis: Option<[f64; 9]>,
     ) -> PyResult<()> {
         let entry = self
             .contexts
@@ -1779,6 +1807,7 @@ impl SketchKernel {
             DVec3::from_array(axis_local),
             &angles_rad,
             copy_mode,
+            basis.map(|m| DMat3::from_cols_array(&m)),
         )
         .map_err(PyValueError::new_err)?;
         entry.bump_revision();

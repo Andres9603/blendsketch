@@ -569,7 +569,12 @@ class SKETCH_GT_snap_probe(bpy.types.Gizmo):
                 if tool_id in ("sketch_mode.rotate_tool", "sketch_mode.protractor_tool"):
                     update_overlay_from_snap(res, start_pt=None, axis_locked=False, typed_buffer="")
                     c_pt = Vector(res.world_pos)
-                    picked_f, _, _ = pick_viewport_face(context, mx, my, allow_closed_reference=(tool_id == "sketch_mode.protractor_tool"))
+                    picked_f, _, _ = pick_viewport_face(context, mx, my, allow_closed_reference=True)
+                    if tool_id == "sketch_mode.rotate_tool":
+                        from .operators.quick import point
+                        depth = context.region_data.view_location
+                        c_pt = point(context, (mx,my), depth, face=picked_f, snap=res)
+                        OVERLAY_STATE.current_pt = c_pt
                     _ow, _xw, _yw, zw, _ = get_working_axes_world(context)
                     p_norm = Vector(picked_f.normal_world).normalized() if picked_f is not None else zw
                     p_code = 0 if picked_f is not None else 3
@@ -1037,8 +1042,11 @@ class SKETCH_TOOL_rotate(bpy.types.WorkSpaceTool):
     draw_cursor = draw_sketch_workspace_tool_cursor
     bl_keymap = (
         *COMMON_SHORTCUT_KEYMAP,
-        ("sketch_mode.rotate_array", {"type": 'LEFTMOUSE', "value": 'PRESS'}, None),
-        ("sketch_mode.rotate_array", {"type": 'LEFTMOUSE', "value": 'PRESS', "ctrl": True}, None),
+        *(("sketch_mode.rotate_array", {"type": key, "value": 'PRESS'},
+           {"properties": [("from_protractor", True)]})
+          for key in ('LEFTMOUSE', 'X', 'Y', 'Z', 'RIGHT_ARROW', 'LEFT_ARROW', 'UP_ARROW')),
+        ("sketch_mode.rotate_array", {"type": 'LEFTMOUSE', "value": 'PRESS', "ctrl": True},
+         {"properties": [("from_protractor", True)]}),
     )
 
     def draw_settings(context, layout, tool):

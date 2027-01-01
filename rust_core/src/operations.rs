@@ -726,6 +726,16 @@ pub fn push_pull_face_ex(
 // =============================================================================
 // ROTAR Y MATRIZ RADIAL (`*N` / `/N`) SOBRE ARISTAS / CARAS SELECCIONADAS
 // =============================================================================
+/// Express the requested world rotation in local coordinates. A quaternion
+/// alone cannot represent this pullback under shear or non-uniform scale.
+fn rotation_local(axis: DVec3, angle: f64, basis: Option<DMat3>) -> DMat3 {
+    if let Some(m) = basis {
+        let world_axis = (m * axis).normalize();
+        return m.inverse() * DMat3::from_quat(DQuat::from_axis_angle(world_axis, angle)) * m;
+    }
+    DMat3::from_quat(DQuat::from_axis_angle(axis, angle))
+}
+
 pub fn preview_rotate_selection_lines(
     graph: &TopologicalGraph,
     sel: &SelectionSet,
@@ -733,6 +743,7 @@ pub fn preview_rotate_selection_lines(
     axis_local: DVec3,
     angle_rad: f64,
     copy_mode: bool,
+    basis: Option<DMat3>,
 ) -> Vec<[f32; 3]> {
     let (moved_vids, moved_eids) = collect_selected_move_sets(graph, sel);
     if moved_vids.is_empty() {
@@ -742,7 +753,7 @@ pub fn preview_rotate_selection_lines(
     if ax.length_squared() < 0.5 {
         return Vec::new();
     }
-    let q = DQuat::from_axis_angle(ax, angle_rad);
+    let q = rotation_local(ax, angle_rad, basis);
     let rot = |p: DVec3| center_local + q * (p - center_local);
     let to_f32 = |v: DVec3| [v.x as f32, v.y as f32, v.z as f32];
     let mut out = Vec::new();
@@ -789,6 +800,7 @@ pub fn apply_rotate_or_copy_selection(
     axis_local: DVec3,
     angles_rad: &[f64],
     copy_mode: bool,
+    basis: Option<DMat3>,
 ) -> Result<(), String> {
     let (moved_vids, moved_eids) = collect_selected_move_sets(graph, sel);
     if moved_vids.is_empty() {
@@ -818,7 +830,7 @@ pub fn apply_rotate_or_copy_selection(
             if ang.abs() <= 1e-9 {
                 continue;
             }
-            let q = DQuat::from_axis_angle(ax, ang);
+            let q = rotation_local(ax, ang, basis);
             let rot = |p: DVec3| center_local + q * (p - center_local);
             for &(p1, p2, ud, sm, cc) in &segs {
                 let r1 = rot(p1);
@@ -852,7 +864,7 @@ pub fn apply_rotate_or_copy_selection(
     if ang.abs() <= 1e-9 {
         return Ok(());
     }
-    let q = DQuat::from_axis_angle(ax, ang);
+    let q = rotation_local(ax, ang, basis);
     let post_pos = |vid: VertexId| -> DVec3 {
         let p = graph.vertices[&vid];
         if moved_vids.contains(&vid) {
@@ -2552,13 +2564,78 @@ pub fn apply_move_or_copy_selection(
         return Ok(());
     }
 
+    deform_move(graph, sel, &moved_vids, |_| delta, false)
+}
+
+/// Each selected vertex follows an incident edge. Reuse Move's topology repair,
+/// material transfer and selection restoration instead of editing the display mesh.
+pub(crate) type Rail = (VertexId, VertexId, [f64; 3], [f64; 3]);
+
+pub(crate) fn slide_rails(graph: &TopologicalGraph, sel: &SelectionSet) -> Vec<Rail> {
+    if !sel.faces.is_empty() {
+        return Vec::new();
+    }
+    let (moved, _) = collect_selected_move_sets(graph, sel);
+    let mut rails = Vec::new();
+    let mut covered = BTreeSet::new();
+    for edge in graph.edges.values() {
+        if edge.flags & (edge_flags::HIDDEN | edge_flags::USER_HIDDEN) != 0 {
+            continue;
+        }
+        let (a, b) = match (moved.contains(&edge.v1), moved.contains(&edge.v2)) {
+            (true, false) => (edge.v1, edge.v2),
+            (false, true) => (edge.v2, edge.v1),
+            _ => continue,
+        };
+        covered.insert(a);
+        rails.push((a, b, graph.vertices[&a].to_array(), graph.vertices[&b].to_array()));
+    }
+    if covered == moved { rails } else { Vec::new() }
+}
+
+pub(crate) fn apply_slide(
+    graph: &mut TopologicalGraph,
+    sel: &mut SelectionSet,
+    paths: Vec<(VertexId, VertexId)>,
+    factor: f64,
+) -> Result<(), String> {
+    if !factor.is_finite() || factor <= 0.0 || factor > 1.0 {
+        return Err("Usa un factor mayor que cero y hasta uno".into());
+    }
+    let valid: BTreeSet<_> = slide_rails(graph, sel).into_iter()
+        .map(|(a, b, _, _)| (a, b)).collect();
+    let (moved, _) = collect_selected_move_sets(graph, sel);
+    let mut delta = BTreeMap::new();
+    for (a, b) in paths {
+        if !valid.contains(&(a,b)) || delta.contains_key(&a) {
+            return Err("La arista de deslizamiento ya no está disponible".into());
+        }
+        delta.insert(a, (graph.vertices[&b] - graph.vertices[&a]) * factor);
+    }
+    if moved.is_empty() || delta.len() != moved.len() {
+        return Err("Faltan aristas adyacentes para la selección".into());
+    }
+    for e in graph.edges.values() {
+        let pos = |v| graph.vertices[&v] + delta.get(&v).copied().unwrap_or(DVec3::ZERO);
+        if moved.contains(&e.v1) && moved.contains(&e.v2)
+            && pos(e.v1).distance(pos(e.v2)) <= EPSILON
+        {
+            return Err("El deslizamiento colapsaría una arista seleccionada".into());
+        }
+    }
+    deform_move(graph, sel, &moved, |vid| delta[&vid], true)
+}
+
+fn deform_move(
+    graph: &mut TopologicalGraph,
+    sel: &mut SelectionSet,
+    moved_vids: &BTreeSet<VertexId>,
+    offset: impl Fn(VertexId) -> DVec3,
+    variable: bool,
+) -> Result<(), String> {
     let post_pos = |vid: VertexId| -> DVec3 {
         let p = graph.vertices[&vid];
-        if moved_vids.contains(&vid) {
-            p + delta
-        } else {
-            p
-        }
+        if moved_vids.contains(&vid) { p + offset(vid) } else { p }
     };
 
     // Detectar caras que se alabean (dejan de ser coplanares) al mover parcialmente sus vértices -> Auto-Fold SOFT
@@ -2575,7 +2652,7 @@ pub fn apply_move_or_copy_selection(
             .chain(face.holes.iter().flatten())
             .all(|v| moved_vids.contains(v));
 
-        if any_moved && !all_moved {
+        if any_moved && (variable || !all_moved) {
             let pts_after: Vec<DVec3> = face
                 .outer_loop
                 .iter()
@@ -6174,7 +6251,7 @@ mod tests {
             std::f64::consts::PI,
             3.0 * std::f64::consts::FRAC_PI_2,
         ];
-        apply_rotate_or_copy_selection(&mut g_rad, &mut sel, DVec3::ZERO, DVec3::Z, &angs, true)
+        apply_rotate_or_copy_selection(&mut g_rad, &mut sel, DVec3::ZERO, DVec3::Z, &angs, true, None)
             .expect("radial array");
         assert_eq!(g_rad.edges.len(), 4);
     }
@@ -7070,5 +7147,47 @@ mod flatten_tests {
             let pv = DVec3::new(pt[0] as f64, pt[1] as f64, pt[2] as f64);
             assert!(g.vertices.values().any(|&v| v.distance(pv) < 1e-4));
         }
+    }
+}
+
+
+#[cfg(test)]
+mod slide_tests {
+    use super::*;
+
+    #[test]
+    fn rotation_preserves_world_distance_on_scaled_and_mirrored_groups() {
+        for x in [-2.0, 2.0] {
+            let m = DMat3::from_diagonal(DVec3::new(x, 0.5, 1.0));
+            let local = rotation_local(DVec3::Z, std::f64::consts::FRAC_PI_2, Some(m));
+            assert!((m * local * DVec3::X - DVec3::Y * x).length() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn slide_uses_each_rail_and_rejects_incomplete_or_invalid_paths() {
+        let mut g = crate::faces::from_blender(
+            vec![[0.,0.,0.], [2.,0.,0.], [3.,4.,0.], [0.,2.,0.]],
+            vec![(0,1,false), (1,2,false), (2,3,false), (3,0,false)],
+            vec![(vec![0,1,2,3], 2)],
+        ).unwrap();
+        let mut sel = SelectionSet::default();
+        sel.edges.insert(0);
+        assert_eq!(slide_rails(&g, &sel).len(), 2);
+        assert!(apply_slide(&mut g, &mut sel, vec![(0,3)], 0.5).is_err());
+        assert!(apply_slide(&mut g, &mut sel, vec![(0,2), (1,2)], 0.5).is_err());
+        assert_eq!(g.vertices[&0], DVec3::ZERO);
+        apply_slide(&mut g, &mut sel, vec![(0,3), (1,2)], 0.5).unwrap();
+        assert!(g.vertices.values().any(|&p| p == DVec3::new(2.5,2.,0.)));
+        assert!(g.vertices.values().any(|&p| p == DVec3::Y));
+        assert_eq!(sel.edges.len(), 1);
+        assert_eq!(g.get_face_material(1), 2);
+        sel.clear();
+        let a = *g.vertices.iter().find(|(_, p)| **p == DVec3::Y).unwrap().0;
+        sel.vertices.insert(a);
+        let b = slide_rails(&g, &sel)[0].1;
+        let target = g.vertices[&a].lerp(g.vertices[&b], 0.25);
+        apply_slide(&mut g, &mut sel, vec![(a,b)], 0.25).unwrap();
+        assert!(g.vertices.values().any(|p| p.distance(target) < EPSILON));
     }
 }

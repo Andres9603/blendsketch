@@ -1,9 +1,11 @@
 """Escalado de la selección y controles de la caja de escala."""
 import math
+
 import bpy
 from bpy_extras import view3d_utils
 from mathutils import Matrix, Vector
 
+from . import quick
 from ..transform_history import bake_group_scale, capture_transform, replay_transform, flatten_group
 from ..hierarchy import (
     KERNEL,
@@ -345,18 +347,77 @@ class SKETCH_OT_scale_selection(bpy.types.Operator):
             return span, f"Mayor ({best})", f"mayor -> {best} {frame_tag}"
         return span, f"Mayor {self.axis_mode} ({best})", f"mayor {self.axis_mode} -> {best} {frame_tag}"
 
+    def _reference_parts(self):
+        # At factor f the picked vector becomes fixed + f * moving.
+        vector = self.reference_end - self.pivot_world
+        if self.axis_mode == "UNIFORME":
+            return Vector((0.,0.,0.)), vector
+        axes, local = self._build_scale_vectors(0.)
+        custom = self.custom_dir_world if local is not None else None
+        matrix = scale_world_matrix_3x3(axes, custom, self.scale_frame_world)
+        if self.element_mode and custom is None and self.scale_frame_world is None:
+            basis = self.orig_matrix.to_3x3()
+            matrix = basis @ matrix @ basis.inverted_safe()
+        fixed = matrix @ vector
+        return fixed, vector-fixed
+
+    def _reference_event(self, context, event):
+        if quick.pressed(event, 'B'):
+            if not self.element_mode:
+                set_object_world_matrix(self.target_obj, self.orig_matrix)
+            self.typed_buffer = ""
+            self.reference_end = None
+            self.pick_stage = 1
+        if not self.pick_stage or event.type in {'ESC','RIGHTMOUSE'}:
+            return False
+        self.last_mouse = (event.mouse_region_x, event.mouse_region_y)
+        pt = quick.point(context, self.last_mouse, self.pivot_world)
+        first = self.pick_stage == 1
+        quick.guide(context, pt, "Escala · Elige el origen" if first else "Escala · Elige la referencia",
+                    None if first else self.pivot_world)
+        if event.type == 'LEFTMOUSE' and event.value == 'PRESS':
+            if first:
+                self.pivot_world = pt
+                self.pick_stage = 2
+            elif (pt-self.pivot_world).length > 1e-6:
+                self.reference_end = pt
+                self.pick_stage = 0
+                self._refresh_scale(context, *self.last_mouse)
+            else:
+                self.report({'INFO'}, "Elige un segundo punto distinto del origen")
+        return True
+
     def _refresh_scale(self, context, mx: float, my: float):
         set_overlay_cursor(context, mx, my, tool_key="SCALE", badge="")
-        cur_px = Vector((mx, my))
-        dist_px = (cur_px - self.pivot_px).length
-        factor = dist_px / max(self.init_dist_px, 12.0)
-        factor = max(0.02, min(100.0, factor))
-        self.ref_span_world, dim_pill, dim_hdr = self._resolve_reference_span()
+        radial = Vector((mx,my)) - self.pivot_px
+        factor = radial.length / self.init_dist_px
+        if self.initial_radial.length < 2.:
+            factor = 1. + radial.length / 100.
+        elif radial.dot(self.initial_radial) < 0:
+            factor = -factor
+        factor = math.copysign(max(.0001, min(1e8, abs(factor))), factor)
         explicit_unit = has_explicit_vcb_unit(self.typed_buffer)
-        typed = parse_scale_or_length_vcb(self.typed_buffer, getattr(self, "ref_span_world", 1.0))
+        unreachable = False
+        if self.reference_end is not None:
+            fixed, moving = self._reference_parts()
+            self.ref_span_world = (self.reference_end-self.pivot_world).length
+            dim_pill, dim_hdr = "Referencia", "dos puntos"
+            if not self.typed_buffer:
+                dest = quick.point(context, (mx,my), self.reference_end)
+                value = quick.factor_for_length(fixed, moving, (dest-self.pivot_world).length)
+                unreachable = value is None or not .0001 <= abs(value) <= 1e8
+                factor = 1. if unreachable else value
+        else:
+            self.ref_span_world, dim_pill, dim_hdr = self._resolve_reference_span()
+        typed = parse_scale_or_length_vcb(self.typed_buffer, self.ref_span_world)
+        if self.reference_end is not None and explicit_unit and typed is not None:
+            typed = quick.factor_for_length(fixed, moving, typed*self.ref_span_world)
+            if typed is not None and not 1e-4 <= abs(typed) <= 1e8:
+                typed = None
         OVERLAY_STATE.measure_error = ""
-        if self.typed_buffer and typed is None:
+        if unreachable or (self.typed_buffer and typed is None):
             OVERLAY_STATE.measure_error = (
+                "Distancia incompatible con la referencia" if unreachable else
                 "Sin extensión en este eje"
                 if explicit_unit and self.ref_span_world <= 1e-6
                 else "Revisa la escala"
@@ -377,12 +438,15 @@ class SKETCH_OT_scale_selection(bpy.types.Operator):
         if typed is not None and math.isfinite(typed) and (typed == 0. or 1e-4 <= abs(typed) <= 1e8):
             factor = typed
         self.current_factor = factor
+        size = abs(factor) * self.ref_span_world
+        if self.reference_end is not None:
+            size = (fixed + moving * factor).length
         if explicit_unit:
-            OVERLAY_STATE.measurement = (dim_pill, f"{abs(factor) * self.ref_span_world:.4f} m")
+            OVERLAY_STATE.measurement = (dim_pill, f"{size:.4f} m")
             OVERLAY_STATE.typed_prompt = dim_pill
         else:
             live_txt = (
-                f"{factor:.4f}× · {dim_pill} {abs(factor) * self.ref_span_world:.3f} m"
+                f"{factor:.4f}× · {dim_pill} {size:.3f} m"
                 if self.ref_span_world > 1e-6
                 else f"{factor:.4f}×"
             )
@@ -403,6 +467,10 @@ class SKETCH_OT_scale_selection(bpy.types.Operator):
             )
         ]
 
+        if self.reference_end is not None:
+            batches.append(([self.pivot_world, self.reference_end], quick.BLUE, 2.))
+            batches.append(([self.pivot_world, self.pivot_world + fixed + moving*factor],
+                            (1., .62, .1, .95), 2.5))
         shown_axis = "Z" if factor == 0. and self.axis_mode == "UNIFORME" else self.axis_mode
         if shown_axis in ("X", "Y", "Z"):
             ax_code = {"X": 1, "Y": 2, "Z": 3}[shown_axis]
@@ -478,7 +546,7 @@ class SKETCH_OT_scale_selection(bpy.types.Operator):
             f_txt = f"{self.typed_buffer}_" if self.typed_buffer else f"{factor:.4f}x"
             context.area.header_text_set(
                 f"Escalar [{shown_axis}] | Ref {dim_hdr}: {self.ref_span_world:.3f} m | {f_txt} | "
-                f"[X/Y/Z]: Eje | [Shift+X/Y/Z]: Plano | [↓]: Dirección | [0+Enter]: Aplanar"
+                f"B Referencia · XYZ Eje · Shift+XYZ Plano · ↓ Dirección · 0 Aplanar"
             )
         tag_all_view3d_redraw(context)
 
@@ -661,7 +729,10 @@ class SKETCH_OT_scale_selection(bpy.types.Operator):
         self._custom_span_cache = None
         p2d = view3d_utils.location_3d_to_region_2d(context.region, context.region_data, self.pivot_world)
         self.pivot_px = Vector((p2d.x, p2d.y)) if p2d is not None else Vector((mx - 80.0, my))
-        self.init_dist_px = max((Vector((mx, my)) - self.pivot_px).length, 25.0)
+        self.initial_radial = Vector((mx,my)) - self.pivot_px
+        self.init_dist_px = max(self.initial_radial.length, 1.)
+        self.reference_end = None
+        self.pick_stage = 0
         self.current_factor = 1.0
         self.axis_mode = "UNIFORME"
         self.custom_dir_world = None
@@ -683,6 +754,9 @@ class SKETCH_OT_scale_selection(bpy.types.Operator):
             context.area.tag_redraw()
         if event.type in NAVIGATION_EVENTS or (event.alt and event.type == 'Z'):
             return {'PASS_THROUGH'}
+
+        if self._reference_event(context, event):
+            return quick.RUN
 
         if event.value == 'PRESS' and event.type in {'X', 'Y', 'Z'} and not (event.ctrl or event.alt):
             if event.shift:
@@ -731,16 +805,7 @@ class SKETCH_OT_scale_selection(bpy.types.Operator):
             return {'RUNNING_MODAL'}
 
         if event.value == 'PRESS' and event.type in {'RET', 'NUMPAD_ENTER'}:
-            if self.typed_buffer:
-                ref_span = getattr(self, "ref_span_world", 1.0)
-                val = parse_scale_or_length_vcb(self.typed_buffer, ref_span)
-                if val is None:
-                    OVERLAY_STATE.measure_error = OVERLAY_STATE.measure_error or "Revisa la escala"
-                    return {'RUNNING_MODAL'}
-                if self._commit_scale(context, val):
-                    self._cleanup(context)
-                    return {'FINISHED'}
-            elif self._commit_scale(context, self.current_factor):
+            if not OVERLAY_STATE.measure_error and self._commit_scale(context, self.current_factor):
                 self._cleanup(context)
                 return {'FINISHED'}
             return {'RUNNING_MODAL'}

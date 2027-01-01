@@ -1,11 +1,19 @@
 # BlendSketch — Registro de Progreso y Hoja de Ruta (`progress.md`)
 
-> **Fuentes en revisión** · v1.10.18 (L5), rama `codex/v1.10.18-l5`. Último instalador comprobado en Windows, v1.10.15.
+> **Fuentes en revisión** · v1.10.19 (L6), rama `codex/v1.10.19-l6`. Último instalador comprobado en Windows, v1.10.15.
 > **Última actualización** 2026-12-31
 
 ## Punto de continuidad
 
-La candidata L5 parte de L4 `841833a7ccea5f587f8adb85809e6d8fece31f7c`. Antes de distribuir, validar L3–L5 con un núcleo recién compilado y comparar L3 con la copia Windows si vuelve a estar disponible. Siguiente desarrollo previsto, L6 v1.10.19.
+L6 parte de L5 `9ba499ffe5617aaba0f84d9f327aac78fbeccdfa`. El siguiente trabajo es validar L3–L6 juntas con el núcleo recién compilado. Si la copia Windows de L3 vuelve a estar disponible, comparar sus diferencias antes de distribuir.
+
+## 2026-12-31 · v1.10.19 · L6 en revisión
+
+- G comienza sin imanes y B permite pasar al movimiento con base elegida. M conserva el flujo de dos puntos, las copias, las instancias y las series. G G elige un recorrido proyectado por vértice y conserva los identificadores para F9. Rust valida las adyacencias y reutiliza la reconstrucción topológica de Move.
+- Rotate usa la referencia exacta o la cara bajo el cursor. Se reservan X/Y/Z y flechas en el mapa privado de Rotate. R R compone dos giros en el marco de la vista. La rotación de elementos recibe la base del objeto para compensar escalas desiguales en la vista previa y la confirmación.
+- R B y S B admiten origen, referencia y destino. S con unidad resuelve la distancia final con la restricción activa. Se rechazan longitudes imposibles.
+- Blender 4.3.2 con perfil de fábrica. Pasaron cinco bloques de `tests/test_blender_v11019.py -- --stub` con eventos y proyecciones simulados, registro de herramientas real y mathutils. Cubren pivote y teclas, movimiento y base, deslizamiento, Trackball y giro de 90°, escala de 3 cm y restricciones. Pasaron también registro de L1, búsqueda de K13, smoke de L3 y L4, L5 con sustituto, compileall y validación del manifiesto.
+- Faltan Cargo, el módulo nativo compatible y pruebas interactivas. No se ha ejecutado Rust ni generado un ZIP. Ver [next_steps.md](next_steps.md). No se modificó Sketch-Engine.
 
 ## 2026-12-31 · v1.10.18 · L5 en revisión
 
